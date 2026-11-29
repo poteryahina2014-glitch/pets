@@ -1,0 +1,141 @@
+// Автотест базы Питомцев: сроки и задачи, которые считают триггеры (лекарства, схемы, день рождения, «Записаться»).
+// Запуск: node tools/test_sql.mjs (из папки проекта; PGlite — в tools/node_modules, `npm i` в tools).
+// Настоящую базу не трогает: Postgres в памяти, SQL из supabase/ по порядку, заглушки Supabase (auth, роли, tasks).
+import { PGlite } from '@electric-sql/pglite';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'supabase');
+const sqlFile = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
+const db = new PGlite();
+await db.exec(`create schema auth; create table auth.users(id uuid primary key, email text);
+insert into auth.users values ('00000000-0000-0000-0000-0000000000aa', 'a@a');
+create function auth.uid() returns uuid language sql stable as $$ select '00000000-0000-0000-0000-0000000000aa'::uuid $$;
+create role authenticated; create role anon; create publication supabase_realtime;
+create table sections(id uuid primary key default gen_random_uuid(), user_id uuid, name text, space text, position int, paused bool default false);
+create table tasks(id uuid primary key default gen_random_uuid(), user_id uuid default auth.uid(), title text, notes text, kind text default 'task',
+  due_date date, done_on date, pet text, section_id uuid references sections, remind_days int, remind_at time, reminded_on date, early_on date,
+  repeat_every int, repeat_unit text, repeat_from text, repeat_until date);
+insert into sections(user_id, name, space, position) values ('00000000-0000-0000-0000-0000000000aa', 'Питомцы', 'personal', 1);`);
+for (const f of ['001_pets.sql', '002_bday_fix.sql', '003_use.sql']) await db.exec(sqlFile(f));
+
+const q = async (s, p) => (await db.query(s, p)).rows;
+const one = async (s, p) => (await q(s, p))[0];
+let bad = 0, n = 0;
+const t = (name, ok, got) => { n++; if (!ok) bad++; console.log((ok ? 'ok   ' : 'ПЛОХО ') + name + (ok || got === undefined ? '' : ' — получилось: ' + JSON.stringify(got))); };
+const pad = x => String(x).padStart(2, '0');
+const isoD = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = (await one(`select current_date::text d`)).d;
+const D = k => { const [y, m, d] = today.split('-').map(Number); return isoD(new Date(y, m - 1, d + k)); };
+
+const pet = (await one(`insert into p_pets(kind, name) values ('cat', 'Тимофей') returning id`)).id;
+const med = async (o) => (await one(`insert into p_meds(pet_id, name, unit, amount, times, every_days, start_on, end_on, stopped_on)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id, task_ids`, [pet, o.name || 'Синулокс 50 мг', o.unit || 'табл.', o.amount ?? 1,
+  o.times || ['09:00'], o.every || 1, o.start, o.end, o.stopped || null]));
+const medTasks = async id => q(`select t.title, t.due_date::text due, t.repeat_until::text until, t.repeat_every every, t.remind_at::text at,
+  t.done_on::text done, t.pet, t.section_id is not null sec from p_meds m, unnest(m.task_ids) with ordinality u(tid, i) join tasks t on t.id = u.tid
+  where m.id = $1 order by u.i`, [id]);
+
+// ---------- лекарства ----------
+let m = await med({ amount: 0.5, times: ['09:00', '21:00'], start: D(0), end: D(6) });
+let a = await medTasks(m.id);
+t('Лекарство 2 раза в день → 2 задачи', a.length === 2, a.length);
+t('Название с дозой и временем', a[0]?.title === '💊 Синулокс 50 мг — 0,5 табл. (09:00)' && a[1]?.title === '💊 Синулокс 50 мг — 0,5 табл. (21:00)', a.map(x => x.title));
+t('Первый приём сегодня, последний — в день «по» включительно', a.every(x => x.due === D(0) && x.until === D(6) && x.every === 1), a);
+t('Напоминание во время приёма', a[0]?.at === '09:00:00' && a[1]?.at === '21:00:00', a.map(x => x.at));
+t('Задачи кота, в разделе «Питомцы»', a.every(x => x.pet === 'cat' && x.sec), a);
+
+for (const [amt, want] of [[10, '10'], [1, '1'], [1.25, '1,25'], [0.333, '0,333'], [100, '100'], [2.5, '2,5']]) {
+  const x = await med({ name: 'Капли', unit: 'капли', amount: amt, start: D(0), end: D(1) });
+  const ti = (await medTasks(x.id))[0]?.title;
+  t(`Доза ${amt} в названии — «${want}»`, ti === `💊 Капли — ${want} капли`, ti);
+}
+
+m = await med({ every: 3, start: D(-5), end: D(20) });
+a = await medTasks(m.id);
+t('Начали 5 дней назад, раз в 3 дня → следующий приём завтра (день 7 курса)', a[0]?.due === D(1) && a[0]?.every === 3, a[0]);
+m = await med({ every: 2, start: D(-4), end: D(20) });
+t('Начали 4 дня назад, раз в 2 дня → приём сегодня', (await medTasks(m.id))[0]?.due === D(0));
+m = await med({ every: 1, start: D(-10), end: D(5) });
+t('Начали 10 дней назад, каждый день → сегодня, прошлые не просрочены', (await medTasks(m.id))[0]?.due === D(0));
+m = await med({ start: D(3), end: D(9) });
+t('Курс с будущей даты → первый приём в день начала', (await medTasks(m.id))[0]?.due === D(3));
+m = await med({ start: D(-10), end: D(-1) });
+t('Курс уже закончился → задач нет', (m.task_ids || []).length === 0, m.task_ids);
+m = await med({ every: 3, start: D(-2), end: D(0) });
+t('Следующий приём после конца курса → задач нет', (m.task_ids || []).length === 0, m.task_ids);
+m = await med({ start: D(0), end: D(10), stopped: D(2) });
+t('Закончили раньше → последний приём в день остановки', (await medTasks(m.id))[0]?.until === D(2));
+
+m = await med({ times: ['09:00', '21:00'], start: D(0), end: D(6) });
+const [tid0, tid1] = (await one(`select task_ids from p_meds where id = $1`, [m.id])).task_ids;
+await q(`update tasks set done_on = $2 where id = $1`, [tid0, D(6)]);
+await q(`update p_meds set end_on = $2 where id = $1`, [m.id, D(12)]);
+a = await medTasks(m.id);
+t('Курс продлили → закрытая задача снова идёт со следующего дня', a[0]?.done === null && a[0]?.due === D(7) && a[0]?.until === D(12), a[0]);
+await q(`update p_meds set times = '{09:00}' where id = $1`, [m.id]);
+a = await medTasks(m.id);
+t('Убрали один приём в день → лишняя задача ушла', a.length === 1 && (await q(`select 1 from tasks where id = $1`, [tid1])).length === 0, a.length);
+const left = (await one(`select task_ids from p_meds where id = $1`, [m.id])).task_ids;
+await q(`delete from p_meds where id = $1`, [m.id]);
+t('Удалили курс → его задач нет', (await q(`select 1 from tasks where id = any($1)`, [left])).length === 0);
+
+// ---------- схемы процедур: сроки через Новый год и конец месяца ----------
+const scheme = async (steps, months, prepDays = 0) => (await one(`insert into p_schemes(pet_id, name, steps, repeat_months, prep_days) values ($1, 'Вакцинация', $2, $3, $4) returning id`,
+  [pet, JSON.stringify(steps.map(([title, gap]) => ({ t: title, gap }))), months, prepDays])).id;
+const steps = async r => q(`select s.title, s.due_on::text due, s.done_on::text done, s.task_id, t.due_date::text tdue from p_steps s
+  left join tasks t on t.id = s.task_id where s.run_id = $1 order by s.idx`, [r]);
+const sc = await scheme([['От блох', 0], ['От глистов', 7], ['Прививка', 10]], 12, 30);
+const run = (await one(`insert into p_runs(pet_id, scheme_id, name, start_on) values ($1, $2, 'Вакцинация', '2026-12-28') returning id`, [pet, sc])).id;
+let s = await steps(run);
+t('Схема через Новый год: 28.12 → 04.01 → 14.01', s.map(x => x.due).join(' ') === '2026-12-28 2027-01-04 2027-01-14', s.map(x => x.due));
+t('Сроки задач совпадают со сроками шагов', s.every(x => x.tdue === x.due), s.map(x => x.tdue));
+await q(`update tasks set done_on = '2026-12-30' where id = $1`, [s[0].task_id]);
+s = await steps(run);
+t('Первый шаг сделан на 2 дня позже → следующие сдвинулись', s.map(x => x.due).join(' ') === '2026-12-28 2027-01-06 2027-01-16', s.map(x => x.due));
+await q(`update tasks set due_date = '2027-01-10' where id = $1`, [s[1].task_id]);
+s = await steps(run);
+t('Шаг перенесли в «Задачах» на 10.01 → он там и остался, следующий от него', s[1].due === '2027-01-10' && s[2].due === '2027-01-20', s.map(x => x.due));
+await q(`update tasks set done_on = '2027-01-10' where id = $1`, [s[1].task_id]);
+await q(`update tasks set done_on = '2027-01-20' where id = $1`, [s[2].task_id]);
+let nx = await one(`select id, start_on::text st from p_runs where prev_run = $1`, [run]);
+let ns = nx ? await steps(nx.id) : [];
+t('Круг закончен 20.01.2027 → новый: прививка ровно через 12 месяцев, 20.01.2028', ns[2]?.due === '2028-01-20' && nx.st === '2028-01-03', [nx?.st, ns.map(x => x.due)]);
+await q(`update tasks set done_on = null where id = $1`, [s[2].task_id]);
+t('Отметку последнего шага сняли → новый круг убран', (await q(`select 1 from p_runs where prev_run = $1`, [run])).length === 0);
+t('…и его задачи тоже', ns.length > 0 && (await q(`select 1 from tasks where id = any($1)`, [ns.map(x => x.task_id)])).length === 0);
+
+const sc2 = await scheme([['Капли от блох', 0]], 1);
+const r2 = (await one(`insert into p_runs(pet_id, scheme_id, name, start_on) values ($1, $2, 'Блохи', '2027-01-31') returning id`, [pet, sc2])).id;
+await q(`update tasks set done_on = '2027-01-31' where id = $1`, [(await steps(r2))[0].task_id]);
+nx = await one(`select start_on::text st from p_runs where prev_run = $1`, [r2]);
+t('Раз в месяц, сделано 31.01 → следующий 28.02 (в феврале нет 31-го)', nx?.st === '2027-02-28', nx);
+const sc3 = await scheme([['Капли от блох', 0]], 1);
+const r3 = (await one(`insert into p_runs(pet_id, scheme_id, name, start_on) values ($1, $2, 'Блохи', '2028-01-30') returning id`, [pet, sc3])).id;
+await q(`update tasks set done_on = '2028-01-30' where id = $1`, [(await steps(r3))[0].task_id]);
+nx = await one(`select start_on::text st from p_runs where prev_run = $1`, [r3]);
+t('Високосный год: сделано 30.01.2028 → следующий 29.02.2028', nx?.st === '2028-02-29', nx);
+
+// ---------- день рождения: ближайший, не прошлый; 29 февраля ----------
+const bday = async b => { await q(`update p_pets set birthday = $2 where id = $1`, [pet, b]);
+  return (await one(`select t.due_date::text d, t.repeat_unit u from p_pets p join tasks t on t.id = p.bday_task where p.id = $1`, [pet])); };
+const nextB = (mm, dd) => { const y = +today.slice(0, 4); for (const yy of [y, y + 1, y + 2]) { const leap = (yy % 4 === 0 && yy % 100 !== 0) || yy % 400 === 0;
+  const d = `${yy}-${mm}-${mm === '02' && dd === '29' && !leap ? '28' : dd}`; if (d >= today) return d; } };
+let b = await bday('2022-06-18');
+t('День рождения 18.06.2022 → задача на ближайшее 18.06, раз в год', b?.d === nextB('06', '18') && b?.u === 'year', b);
+b = await bday('2024-02-29');
+t('Родился 29.02 → в невисокосный год 28.02, не раньше сегодня', b?.d === nextB('02', '29') && b.d >= today, b);
+b = await bday(today.replace(/^\d{4}/, y => String(+y - 3)));
+t('День рождения сегодня → сегодня, а не через год', b?.d === today, b);
+
+// ---------- ветклиника: «Записаться» за N дней ----------
+const prep = async () => q(`select title, due_date::text d from tasks where title like 'Записаться: повторный%' order by due_date`);
+t('Схемы без «Записаться за» → задач «Записаться» нет', (await q(`select 1 from tasks where title like 'Записаться: Блохи%'`)).length === 0);
+await q(`insert into p_visits(pet_id, day, reason, next_on, next_why, prep_days) values ($1, $2, 'Анализ', $3, 'повторный анализ', 30)`, [pet, D(0), D(100)]);
+a = await prep();
+t('Следующий приём через 100 дней → «Записаться» за 30 дней', a.length === 1 && a[0].d === D(70), a);
+t('Задача на сам приём', (await q(`select 1 from tasks where title = 'Ветклиника: повторный анализ' and due_date = $1`, [D(100)])).length === 1);
+
+console.log(`\nПроверок ${n}, ${bad ? 'ПЛОХО ' + bad : 'все прошли'}.`);
+process.exit(bad ? 1 : 0);

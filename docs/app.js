@@ -852,6 +852,8 @@ document.addEventListener("click",e=>{
 document.addEventListener("mouseover",e=>{const b=e.target.closest("[aria-label]");if(b&&!b.title)b.title=b.getAttribute("aria-label")});
 
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(e=>console.error(e));
+// для автотестов заглушки (test-mock.html?test): расчёты лекарств, дат и веса
+if(window.DB)window.PETS_T={course,medDays,addDays,addMonths,daysBetween,plural,n2,num,wFlags};
 })();
 
 // Версия на экране и сверка с сайтом (ревизия 22.11.2026). Номер — в version.js: каждая выкладка ставит новый

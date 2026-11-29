@@ -6,5 +6,6 @@ CLAUDE.md
 data/
 # локальные тесты
 docs/test-mock.html
+tools/node_modules/
 История и решения.md
 Сценарии проверки.md
