@@ -18,7 +18,7 @@ create table tasks(id uuid primary key default gen_random_uuid(), user_id uuid d
   due_date date, done_on date, pet text, section_id uuid references sections, remind_days int, remind_at time, reminded_on date, early_on date,
   repeat_every int, repeat_unit text, repeat_from text, repeat_until date);
 insert into sections(user_id, name, space, position) values ('00000000-0000-0000-0000-0000000000aa', 'Питомцы', 'personal', 1);`);
-for (const f of ['001_pets.sql', '002_bday_fix.sql', '003_use.sql']) await db.exec(sqlFile(f));
+for (const f of ['001_pets.sql', '002_bday_fix.sql', '003_use.sql', '004_visit_rename.sql']) await db.exec(sqlFile(f));
 
 const q = async (s, p) => (await db.query(s, p)).rows;
 const one = async (s, p) => (await q(s, p))[0];
@@ -136,6 +136,17 @@ await q(`insert into p_visits(pet_id, day, reason, next_on, next_why, prep_days)
 a = await prep();
 t('Следующий приём через 100 дней → «Записаться» за 30 дней', a.length === 1 && a[0].d === D(70), a);
 t('Задача на сам приём', (await q(`select 1 from tasks where title = 'Ветклиника: повторный анализ' and due_date = $1`, [D(100)])).length === 1);
+// переименовала приём («Зачем пришли», без «Зачем следующий») и клинику → обе задачи с новым названием и клиникой
+const vr = (await one(`insert into p_visits(pet_id, day, clinic, reason, next_on, prep_days) values ($1, $2, 'Айболит', 'Осмотр', $3, 30) returning id`, [pet, D(0), D(90)])).id;
+await q(`update p_visits set reason = 'Осмотр глаз', clinic = 'Котофей' where id = $1`, [vr]);
+a = await q(`select t.title, t.notes from p_visits v join tasks t on t.id in (v.task_id, v.prep_task) where v.id = $1 order by t.title`, [vr]);
+t('Новое «Зачем пришли» и клиника → в обеих задачах', a.length === 2 && a[0].title === 'Ветклиника: Осмотр глаз' && a[1].title.startsWith('Записаться: Осмотр глаз (к ') && a.every(x => x.notes === 'Котофей'), a);
+// «Записаться» перенесла вручную → переименование срок не возвращает
+await q(`update tasks set due_date = $2 where id = (select prep_task from p_visits where id = $1)`, [vr, D(65)]);
+await q(`update p_visits set reason = 'Осмотр ушей' where id = $1`, [vr]);
+a = await one(`select t.title, t.due_date::text d from p_visits v join tasks t on t.id = v.prep_task where v.id = $1`, [vr]);
+t('Переименовала — перенесённое «Записаться» осталось на своём дне', a.d === D(65) && a.title.startsWith('Записаться: Осмотр ушей'), a);
+await q(`delete from p_visits where id = $1`, [vr]);
 
 console.log(`\nПроверок ${n}, ${bad ? 'ПЛОХО ' + bad : 'все прошли'}.`);
 process.exit(bad ? 1 : 0);
