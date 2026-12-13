@@ -140,7 +140,7 @@
     payments: 'платежи', prefs: 'уведомления', push_subs: 'уведомления', claude_limit: 'лимит Claude', 'rpc/complete_task': 'отметка', 'rpc/miss_task': 'отметка', 'rpc/undo_last': 'отметка',
     k_items: 'товары', k_groups: 'группы', k_stores: 'магазины', w_places: 'места', w_items: 'вещи', w_rules: 'правила',
     p_pets: 'профиль', p_weights: 'вес', p_periods: 'что используем', p_blocks: 'что используем', p_pics: 'картинки', p_visits: 'ветклиника', p_notes: 'заметки', p_meds: 'лекарства', p_schemes: 'схемы', p_runs: 'схемы', p_steps: 'схемы',
-    t_cards: 'карточки', t_texts: 'тексты', t_lessons: 'уроки', t_log: 'оценки', t_books: 'книги', t_chapters: 'главы',
+    t_cards: 'карточки', t_texts: 'тексты', t_lessons: 'уроки', t_log: 'оценки', t_books: 'книги', t_chapters: 'главы', t_songs: 'песни',
   };
   function title(x) {
     const tab = x.k === 'db' || x.k === 'netw' ? TABLES[(x.t.split(' ')[1] || '')] : '';
