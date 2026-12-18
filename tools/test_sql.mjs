@@ -169,5 +169,12 @@ await q(`update p_periods set check_on = $2 where id = $1`, [pf, D(35)]);
 t('Новая дата «проверить до» → задача снова есть', (await q(`select 1 from tasks where title like 'Корм «Тест-корм»%' and due_date = $1`, [D(35)])).length === 1);
 await q(`delete from p_periods where id = $1`, [pf]);
 
+// ---------- «Сдвинуть начало» круга: задачи шагов переезжают (случай Юли 18.12: анализ 07.12 → 14.12) ----------
+const scM = (await one(`insert into p_schemes(pet_id, name, steps) values ($1, 'Сдвиг', $2) returning id`, [pet, JSON.stringify([{ t: 'Сдвиг: анализ', gap: 0 }, { t: 'Сдвиг: результаты', gap: 5 }])])).id;
+const rM = (await one(`insert into p_runs(pet_id, scheme_id, name, start_on) values ($1, $2, 'Сдвиг', $3) returning id`, [pet, scM, D(3)])).id;
+await q(`update p_runs set start_on = $2 where id = $1`, [rM, D(10)]);
+a = await q(`select t.title, t.due_date::text d from p_steps s join tasks t on t.id = s.task_id where s.run_id = $1 order by s.idx`, [rM]);
+t('Сдвинула начало круга → задачи шагов на новых датах', a.length === 2 && a[0].d === D(10) && a[1].d === D(15), a);
+
 console.log(`\nПроверок ${n}, ${bad ? 'ПЛОХО ' + bad : 'все прошли'}.`);
 process.exit(bad ? 1 : 0);
