@@ -18,7 +18,7 @@ create table tasks(id uuid primary key default gen_random_uuid(), user_id uuid d
   due_date date, done_on date, pet text, section_id uuid references sections, remind_days int, remind_at time, reminded_on date, early_on date,
   repeat_every int, repeat_unit text, repeat_from text, repeat_until date);
 insert into sections(user_id, name, space, position) values ('00000000-0000-0000-0000-0000000000aa', 'Питомцы', 'personal', 1);`);
-for (const f of ['001_pets.sql', '002_bday_fix.sql', '003_use.sql', '004_visit_rename.sql']) await db.exec(sqlFile(f));
+for (const f of ['001_pets.sql', '002_bday_fix.sql', '003_use.sql', '004_visit_rename.sql', ...(process.env.BEZ5 ? [] : ['005_no_resurrect.sql'])]) await db.exec(sqlFile(f));
 
 const q = async (s, p) => (await db.query(s, p)).rows;
 const one = async (s, p) => (await q(s, p))[0];
@@ -147,6 +147,27 @@ await q(`update p_visits set reason = 'Осмотр ушей' where id = $1`, [v
 a = await one(`select t.title, t.due_date::text d from p_visits v join tasks t on t.id = v.prep_task where v.id = $1`, [vr]);
 t('Переименовала — перенесённое «Записаться» осталось на своём дне', a.d === D(65) && a.title.startsWith('Записаться: Осмотр ушей'), a);
 await q(`delete from p_visits where id = $1`, [vr]);
+
+// ---------- удалённая в «Задачах» задача не возвращается (005) ----------
+const vd = (await one(`insert into p_visits(pet_id, day, reason, next_on, next_why) values ($1, $2, 'Осмотр', $3, 'контроль') returning id`, [pet, D(0), D(40)])).id;
+await q(`delete from tasks where id = (select task_id from p_visits where id = $1)`, [vd]);
+t('Удалила задачу приёма → не вернулась', (await q(`select 1 from tasks where title = 'Ветклиника: контроль'`)).length === 0);
+await q(`update p_visits set note = 'заметка' where id = $1`, [vd]);
+t('Правка записи без смены даты → задачи всё ещё нет', (await q(`select 1 from tasks where title = 'Ветклиника: контроль'`)).length === 0);
+await q(`update p_visits set next_on = $2 where id = $1`, [vd, D(45)]);
+t('Новая дата приёма → задача снова есть', (await q(`select 1 from tasks where title = 'Ветклиника: контроль' and due_date = $1`, [D(45)])).length === 1);
+// перенесла задачу в «Задачах» и отметила → правка записи не возвращает старую дату и не снимает «сделано»
+await q(`update tasks set due_date = $2, done_on = $3 where id = (select task_id from p_visits where id = $1)`, [vd, D(50), D(0)]);
+await q(`update p_visits set next_why = 'контроль глаз' where id = $1`, [vd]);
+a = await one(`select t.title, t.due_date::text d, t.done_on::text done from p_visits v join tasks t on t.id = v.task_id where v.id = $1`, [vd]);
+t('Переименовала приём → перенесённая и сделанная задача осталась как была', a?.d === D(50) && a.done === D(0) && a.title === 'Ветклиника: контроль глаз', a);
+await q(`delete from p_visits where id = $1`, [vd]);
+const pf = (await one(`insert into p_periods(pet_id, type, name, start_on, check_on) values ($1, 'food', 'Тест-корм', $2, $3) returning id`, [pet, D(0), D(30)])).id;
+await q(`delete from tasks where id = (select task_id from p_periods where id = $1)`, [pf]);
+t('Удалила задачу корма → не вернулась', (await q(`select 1 from tasks where title like 'Корм «Тест-корм»%'`)).length === 0);
+await q(`update p_periods set check_on = $2 where id = $1`, [pf, D(35)]);
+t('Новая дата «проверить до» → задача снова есть', (await q(`select 1 from tasks where title like 'Корм «Тест-корм»%' and due_date = $1`, [D(35)])).length === 1);
+await q(`delete from p_periods where id = $1`, [pf]);
 
 console.log(`\nПроверок ${n}, ${bad ? 'ПЛОХО ' + bad : 'все прошли'}.`);
 process.exit(bad ? 1 : 0);
