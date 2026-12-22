@@ -286,7 +286,8 @@ mark{background:#ffe08a;color:#3a2c00;border-radius:3px}
 .ev .ic{font-size:19px;width:36px;height:36px;border-radius:10px;background:var(--surface-2);display:grid;place-items:center}
 .ev.tr{border-left-color:var(--danger)}.ev.pl{border-left-color:var(--accent)}
 .ev.q{color:var(--ok);background:var(--ok-bg);font-weight:600;grid-template-columns:36px 1fr;padding-block:6px}.ev.q .ic{background:none;height:24px}
-.lab .le{display:block;margin-left:auto;border:0;background:none;padding:2px 0 0;font-weight:500;font-size:11.5px;color:var(--muted)}.lab .le:hover{color:var(--accent)}
+.lab .le{display:block;margin-left:auto;border:0;background:none;padding:2px 0 0;font-weight:500;font-size:11.5px;color:var(--muted)}.lab .le:hover{color:var(--accent)}.lab .le i{font-style:normal}
+@media (max-width:760px){.lab .le{font-size:10.5px}.lab .le i{display:none}}
 .vx[data-visit]{cursor:pointer}.vx[data-visit]:hover{background:var(--surface-2)}.vx.w:hover{background:var(--warn-bg)}
 .miss{cursor:pointer}.miss:hover{background:var(--surface-2)}.miss b{font-variant-numeric:tabular-nums}
 @media (max-width:760px){.dv .t{gap:6px;padding:8px}.dv .t span{font-size:12.5px;line-height:1.2}.dv button{min-width:38px}}

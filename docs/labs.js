@@ -30,7 +30,7 @@ function table(labs){
     let prev=null,was=false;
     const cells=src.map((r,i)=>{
       if(!r||!has(r.v))return null;
-      const other=(cols[i].clinic||"")!==main||norm(r)!==base?norm(r):"";
+      const other=(cols[i].clinic||"")!==main||norm(r)!==base?norm(r).replace("—",""):"";
       if(typeof r.v!=="number")return{t:String(r.v),out:false,dir:"",cls:"",other};
       const d=dist(r.v,r);let dir="",cls="";
       if(prev&&prev.v!==r.v){
@@ -60,7 +60,7 @@ function html(kind){
       return rows.length?`<tr class="g"><td>${esc(g.g||"Показатели")}</td><td class="nc"></td><td colspan="${t.cols.length}"></td></tr>`+rows.map(r=>`<tr><td>${esc(r.n)}<span class="mn">${r.norm==="—"?"":esc(r.norm)} ${esc(r.u)}</span> <span class="un">${esc(r.u)}</span></td><td class="nc nn">${esc(r.norm)}</td>${r.cells.map(x=>!x?`<td class="nn">—</td>`
         :`<td class="${x.out?"out":""}${x.other?" fs":""}"><span class="v"><b>${esc(x.t)}</b><span class="ar ${x.cls}">${{up:"↑",down:"↓"}[x.dir]||""}</span></span>${x.other?`<small>${esc(x.other)}</small>`:""}</td>`).join("")}</tr>`).join(""):"";
     }).join("");
-    h+=body?`<div class="lab" tabindex="0"><table><thead><tr><th>Показатель</th><th class="nc">Норма<small>${esc(t.main)}</small></th>${t.cols.map(l=>`<th><button class="dl" ${D.ofLab(l).length?`data-labdoc="${l.id}"`:`data-lab="${l.id}"`}>${fmt(l.day).slice(0,6)+l.day.slice(2,4)}</button><button class="le" data-lab="${l.id}" aria-label="Изменить анализ">${esc(l.clinic||"")} ✎</button></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`
+    h+=body?`<div class="lab" tabindex="0"><table><thead><tr><th>Показатель</th><th class="nc">Норма<small>${esc(t.main)}</small></th>${t.cols.map(l=>`<th><button class="dl" ${D.ofLab(l).length?`data-labdoc="${l.id}"`:`data-lab="${l.id}"`}>${fmt(l.day).slice(0,6)+l.day.slice(2,4)}</button><button class="le" data-lab="${l.id}" aria-label="Изменить анализ">${esc(l.clinic||"")}<i> ✎</i></button></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`
       :`<div class="empty"><b>Вне нормы ничего не было</b></div>`;
   }
   const line=l=>`<div class="miss" data-lab="${l.id}" role="button" tabindex="0"><b>${fmt(l.day)}</b><span>${esc([l.note,l.clinic].filter(Boolean).join(" · ")||"—")}${D.ofLab(l).length?` <button class="pp" data-labdoc="${l.id}">📄</button>`:""}</span></div>`;
