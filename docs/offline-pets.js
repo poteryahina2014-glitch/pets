@@ -218,7 +218,7 @@ const OFF_PETS = (() => {
   const ctx = op => ({ day: iso(new Date(op.at)), at: new Date(op.at).toISOString() });
   const has = (op, ...cols) => op.kind !== 'update' || cols.some(k => k in op.set);
   const write = ['insert', 'update', 'delete'];
-  const TABLES = ['p_weights', 'p_periods', 'p_visits', 'p_notes', 'p_meds', 'p_schemes', 'p_runs', 'p_steps', 'p_blocks'];
+  const TABLES = ['p_weights', 'p_periods', 'p_visits', 'p_notes', 'p_meds', 'p_schemes', 'p_runs', 'p_steps', 'p_blocks', 'p_labs', 'p_docs'];
   return {
     store: 'pets-offline', url: CONFIG.url, key: CONFIG.key,         // хранилище своё: все приложения на одном адресе
     tables: ['p_pets', ...TABLES, 'p_pics', 'tasks', 'task_log', 'sections'],  // на них накладывается очередь (sections только читаем, p_pics — только неотправленные картинки)
@@ -229,6 +229,7 @@ const OFF_PETS = (() => {
     defaults: {
       p_pets: { ord: 0, show_proc: false }, p_periods: { type: 'food' }, p_visits: { prep_days: 30 }, p_notes: { pinned: false },
       p_meds: { unit: 'табл.', amount: 1, every_days: 1 }, p_schemes: { steps: [], remind_days: 7, prep_days: 30, ord: 0 }, p_blocks: { icon: '📦', ord: 0 },
+      p_labs: { kind: 'blood', rows: [], doc_ids: [] }, p_docs: { mime: 'image/jpeg', visit_ids: [], ord: 0 },
       tasks: { kind: 'task', position: 0, repeat_from: 'due', space: 'personal' },
     },
     derive,
@@ -242,7 +243,7 @@ const OFF_PETS = (() => {
 
     // Триггеры базы на новую (was = null) или изменённую строку. t — все таблицы, op — операция (её время — «сегодня»).
     touch(table, was, row, t, op) {
-      if (!t || !op || !['tasks', 'task_log', 'p_pets', ...TABLES].every(k => t[k])) return row;
+      if (!t || !op || !['tasks', 'task_log', 'p_pets', ...TABLES.filter(k => k !== 'p_labs' && k !== 'p_docs')].every(k => t[k])) return row;
       const c = ctx(op);
       if (was && op.kind === 'update') { // эта же правка уже учтена (снимок перечитали, пока она уходила) — второй раз не накладывать
         if (was.updated_at && Date.parse(was.updated_at) === op.at) return was;

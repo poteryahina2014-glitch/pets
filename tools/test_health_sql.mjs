@@ -1,0 +1,72 @@
+// Автотест supabase/007_health.sql: анализы, документы и закрытое хранилище — чужой не видит и не пишет, повтор не удваивает.
+// Запуск: node tools/test_health_sql.mjs. Настоящую базу не трогает: Postgres в памяти; хранилище Supabase — заглушка (таблицы storage.*).
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { buildSchema, readJournal } from '../../1. Общее/База/local.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url)), mine = 'Питомцы\\supabase\\007_health.sql';
+const sql = fs.readFileSync(path.join(HERE, '..', 'supabase', '007_health.sql'), 'utf8');
+const A = '00000000-0000-0000-0000-0000000000aa', B = '00000000-0000-0000-0000-0000000000bb';
+const db = await buildSchema(readJournal().filter(f => f !== mine));
+const q = async (s, p) => (await db.query(s, p)).rows;
+let bad = 0, n = 0;
+const t = (name, ok, got) => { n++; if (!ok) bad++; console.log((ok ? 'ok   ' : 'ПЛОХО ') + name + (ok || got === undefined ? '' : ' — получилось: ' + JSON.stringify(got))); };
+const fails = async (s, p) => { try { await db.query(s, p); return false; } catch (e) { return /row-level security|violates|permission denied/.test(e.message); } };
+const as = who => db.exec(`reset role; select set_config('request.jwt.claims', '${who ? `{"sub":"${who}"}` : ''}', false); set role ${who ? 'authenticated' : 'anon'};`);
+
+await db.exec(sql);
+t('Без хранилища (тестовая база) SQL проходит', (await q(`select to_regclass('p_labs') r`))[0].r === 'p_labs');
+await db.exec(`create schema storage; grant usage on schema storage to anon, authenticated;
+create table storage.buckets(id text primary key, name text, public boolean default true, file_size_limit bigint, allowed_mime_types text[]);
+create table storage.objects(id uuid primary key default gen_random_uuid(), bucket_id text, name text, unique (bucket_id, name));
+alter table storage.objects enable row level security;
+grant select, insert, update, delete on storage.objects to anon, authenticated;
+create function storage.foldername(name text) returns text[] language sql immutable as $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
+insert into storage.buckets(id, name, public) values ('pets-docs', 'pets-docs', true);
+insert into auth.users(id, email) values ('${A}', 'a@a'), ('${B}', 'b@b');`);
+await db.exec(sql); await db.exec(sql);
+let r = await q(`select public p, file_size_limit::int l from storage.buckets where id = 'pets-docs'`);
+t('Хранилище закрытое, даже если было открытым; повторный запуск не ломает', r.length === 1 && r[0].p === false && r[0].l === 10485760, r);
+
+await as(A);
+const pet = (await q(`insert into p_pets(kind, name) values ('cat', 'Кот') returning id`))[0].id;
+const v = (await q(`insert into p_visits(pet_id, day, reason, doctor) values ($1, '2026-01-10', 'Осмотр', 'Врач Один') returning id, doctor`, [pet]))[0];
+t('Врач записывается в приём', v.doctor === 'Врач Один');
+const rows = JSON.stringify([{ g: 'Биохимия', n: 'Показатель-1', u: 'ед', lo: 1, hi: 5, v: 6.5 }]);
+const lab = '11111111-0000-4000-8000-000000000001', at = '2026-01-10T10:00:00Z';
+const add = () => q(`insert into p_labs(id, pet_id, kind, day, clinic, rows, created_at) values ($1, $2, 'blood', '2026-01-10', 'К', $3, $4) on conflict (id) do nothing`, [lab, pet, rows, at]);
+await add(); await add();
+r = await q(`select rows from p_labs`);
+t('Анализ отправлен дважды → один, цифры те же', r.length === 1 && r[0].rows[0].v === 6.5 && r[0].rows[0].hi === 5, r);
+await q(`update p_labs set note = 'x', updated_at = '2026-01-11T10:00:00Z' where id = $1`, [lab]);
+t('Отложенная правка — со своим временем', (await q(`select updated_at u from p_labs`))[0].u.toISOString() === '2026-01-11T10:00:00.000Z');
+await q(`delete from p_labs where id = $1`, [lab]); await add();
+t('Удалённый анализ поздний повтор не возвращает', (await q(`select 1 from p_labs`)).length === 0);
+t('Другой вид анализа не берёт', await fails(`insert into p_labs(pet_id, kind, day) values ($1, 'x', '2026-01-10')`, [pet]));
+t('Показатели — только списком', await fails(`insert into p_labs(pet_id, day, rows) values ($1, '2026-01-10', '{}')`, [pet]));
+await q(`insert into p_labs(pet_id, kind, day) values ($1, 'urine', '2026-01-10')`, [pet]);
+await q(`insert into p_docs(pet_id, title, path, visit_ids) values ($1, 'Бланк', '${A}/1.jpg', $2)`, [pet, [v.id]]);
+t('Документ с адресом в чужой папке не берёт', await fails(`insert into p_docs(pet_id, title, path) values ($1, 'x', '${B}/1.jpg')`, [pet]));
+await q(`insert into storage.objects(bucket_id, name) values ('pets-docs', '${A}/1.jpg')`);
+t('Файл в чужую папку не кладётся', await fails(`insert into storage.objects(bucket_id, name) values ('pets-docs', '${B}/2.jpg')`));
+t('Файл в чужое хранилище не кладётся', await fails(`insert into storage.objects(bucket_id, name) values ('drugoe', '${A}/2.jpg')`));
+t('Свой файл виден', (await q(`select 1 from storage.objects`)).length === 1);
+await as(B);
+r = [];
+for (const x of ['p_docs', 'p_labs', 'p_visits', 'storage.objects']) r.push((await q(`select 1 from ${x}`)).length);
+t('Другой вошедший не видит ни документов, ни анализов, ни файлов', r.join() === '0,0,0,0', r);
+await q(`delete from storage.objects`); await q(`delete from p_docs`);
+t('Другой не добавит документ к чужому питомцу', await fails(`insert into p_docs(pet_id, title, path) values ($1, 'x', '${B}/1.jpg')`, [pet]));
+await as(null);
+t('Без входа: файлов не видно', (await q(`select 1 from storage.objects`)).length === 0);
+t('Без входа: таблицы закрыты', await fails(`select 1 from p_docs`) && await fails(`select 1 from p_labs`));
+await as(A);
+t('Чужое удаление ничего не удалило', (await q(`select 1 from storage.objects`)).length === 1 && (await q(`select 1 from p_docs`)).length === 1);
+await q(`delete from storage.objects where name = '${A}/1.jpg'`);
+t('Свой файл удаляется', (await q(`select 1 from storage.objects`)).length === 0);
+await q(`delete from p_pets where id = $1`, [pet]);
+t('Удалили питомца → ушли его анализы и документы', (await q(`select 1 from p_labs union all select 1 from p_docs`)).length === 0);
+
+console.log(`\nПроверок ${n}, ${bad ? 'ПЛОХО ' + bad : 'все прошли'}.`);
+process.exit(bad ? 1 : 0);

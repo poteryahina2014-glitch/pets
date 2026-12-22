@@ -40,7 +40,9 @@ function dueBadge(d,soonDays){
 // обёртка offline.js: без интернета отвечает из снимка на устройстве и копит правки (особенности Питомцев — offline-pets.js)
 let said=0;   // «Сохранено здесь…» не перебивать обычным «Сохранено»
 const sb=OFF.client(o=>supabase.createClient(CONFIG.url,CONFIG.key,o),Object.assign(OFF_PETS,{uid:()=>user?user.id:null,say:t=>{said=Date.now();toast(t,4000)},reload:()=>load()}));
-const TABLES=["p_pets","p_weights","p_periods","p_visits","p_notes","p_meds","p_schemes","p_runs","p_steps","p_blocks"];
+const TABLES=["p_pets","p_weights","p_periods","p_visits","p_notes","p_meds","p_schemes","p_runs","p_steps","p_blocks","p_labs","p_docs"];
+// таблицы и поле «Врач» из 007_health.sql: пока его не запустили, приложение работает как раньше — без анализов и документов
+const NEW=["p_labs","p_docs"],ready=()=>ls.get("health","")==="1";
 let S=null,user=null,tab=ls.get("tab","today"),petId=ls.get("pet",null),busy=0;
 const ok=r=>{if(r.error)throw r.error;return r.data};
 // база молча отдаёт не больше 1000 строк за запрос — берём порциями (как callAll в «Задачах»)
@@ -51,7 +53,7 @@ async function all(make){
 }
 // Показать таблицы (с сервера или из снимка на устройстве; поверх — ещё не отправленное)
 function show(t){
-  const d={};TABLES.forEach(k=>d[k.slice(2)]=t[k]);
+  const d={};TABLES.forEach(k=>d[k.slice(2)]=t[k]||[]);
   d.tasks=t.tasks;d.logs=t.task_log;d.sections=t.sections;
   S=d;render();
 }
@@ -88,6 +90,7 @@ async function loadOnce(){
       shown=m;show(o);
       const w=ls.get("nameWait");if(w)syncName(w.kind,w.name);
       U().loadPics();   // картинки — тоже на устройство
+      D().keep();       // и документы
       return true;
     }
   }catch(e){if(!OFF.off&&!e.offline){loadBad(e);return false}}
@@ -98,7 +101,7 @@ async function loadOnce(){
 async function fetchAll(){
   const from=addDays(today(),-90),db=OFF.plain;
   const [rows,tasks,sections]=await Promise.all([
-    Promise.all(TABLES.map(t=>all(()=>db(t).select("*").order("id")))),
+    Promise.all(TABLES.map(t=>all(()=>db(t).select("*").order("id")).catch(e=>{if(NEW.includes(t)&&noTable(e))return null;throw e}))),
     all(()=>db("tasks").select("*").not("pet","is",null).order("id")),
     all(()=>db("sections").select("id,name,paused,space").order("id")),
   ]);
@@ -106,12 +109,14 @@ async function fetchAll(){
   const ids=tasks.map(t=>t.id),parts=[];
   for(let i=0;i<ids.length;i+=100)parts.push(ids.slice(i,i+100));
   const task_log=(await Promise.all(parts.map(p=>all(()=>db("task_log").select("*").in("task_id",p).gte("day",from).order("id"))))).flat();
+  ls.set("health",NEW.every(t=>rows[TABLES.indexOf(t)])?"1":"0");
   // p_pics — только ещё не отправленные картинки, остальные — в use.js
-  return {...Object.fromEntries(TABLES.map((t,i)=>[t,rows[i]])),tasks,task_log,sections,p_pics:[]};
+  return {...Object.fromEntries(TABLES.map((t,i)=>[t,rows[i]||[]])),tasks,task_log,sections,p_pics:[]};
 }
+const noTable=e=>e.code==="42P01"||e.code==="PGRST205"||/does not exist|schema cache/i.test(String(e&&e.message||""));
 function loadBad(e){
   console.error(e);
-  const m=String(e&&e.message||""),noDb=e.code==="42P01"||e.code==="PGRST205"||/does not exist|schema cache/i.test(m);
+  const m=String(e&&e.message||""),noDb=noTable(e);
   if(S&&!noDb)return toast("Не удалось обновить: "+m);
   main.innerHTML=noDb
     ?`<div class="empty"><b>База ещё не готова</b>Нужно один раз запустить в Supabase → SQL Editor сначала <code>016_early.sql</code> из «Задач», потом <code>001_pets.sql</code> и <code>003_use.sql</code> отсюда.<br><small>${esc(m)}</small></div>`
@@ -136,7 +141,7 @@ let channel=null,reloadT=null;
 function listen(){
   if(channel)return;
   channel=sb.channel("pets");
-  [...TABLES,"tasks","task_log"].forEach(t=>channel.on("postgres_changes",{event:"*",schema:"public",table:t},()=>{
+  [...TABLES.filter(t=>ready()||!NEW.includes(t)),"tasks","task_log"].forEach(t=>channel.on("postgres_changes",{event:"*",schema:"public",table:t},()=>{
     clearTimeout(reloadT);reloadT=setTimeout(()=>{if(!busy)load()},600);
   }));
   channel.subscribe();
@@ -164,10 +169,10 @@ function setUser(u){
   const was=user&&user.id;user=u||null;
   if(!user){S=null;renderLogin();return}
   $("#top").hidden=false;
-  if(was!==user.id){S=null;setTimeout(()=>{load();listen()},0)}
+  if(was!==user.id){S=null;setTimeout(()=>load().finally(()=>{if(user)listen()}),0)}
 }
 sb.auth.onAuthStateChange((ev,session)=>{
-  if(ev==="SIGNED_OUT"){OFF.signedOut();return setUser(null)}
+  if(ev==="SIGNED_OUT"){OFF.signedOut();D().close();D().wipe();return setUser(null)}
   // вход истёк, а связи нет: supabase отвечает «никого» — остаёмся с тем, кто вошёл на этом устройстве
   setUser(session?session.user:OFF.savedUser());
 });
@@ -341,16 +346,18 @@ const isVax=sc=>!!sc&&/вакцин|привив/i.test(sc.name+" "+(sc.steps||[
 // вкладка скрыта, пока не включена в ⚙; идёт курс лекарства — видна сама, чтобы он не потерялся
 const procShown=()=>!!P().show_proc||mine(S.meds).some(x=>(x.stopped_on||x.end_on)>=today());
 function renderHealth(){
-  const tabs=[["vet","🏥 Ветклиника"],["vax","💉 Прививки"]];
-  if(procShown())tabs.push(["pr","💊 Процедуры и лекарства"]);
+  const tabs=[["vet","🏥","Ветклиника"],["vax","💉","Прививки"],...(ready()?[["blood","🩸","Анализ крови"],["urine","💧","Анализ мочи"]]:[]),["hist","📜","История"]];
+  if(procShown())tabs.push(["pr","💊","Процедуры и лекарства"]);
   const cur=tabs.some(t=>t[0]===hTab)?hTab:"vet";
-  main.innerHTML=`<div class="seg">${tabs.map(([k,v])=>`<button data-htab="${k}" aria-pressed="${k===cur}">${v}</button>`).join("")}</div>`+{vet:vetHTML,vax:vaxHTML,pr:prHTML}[cur]();
+  // перечитали базу, пока искала или листала таблицу, — курсор и прокрутка остаются где были
+  const f=document.activeElement,at=f&&f.id==="q"?[f.selectionStart,f.selectionEnd]:null,lab=$(".lab"),left=lab&&lab.dataset.k===cur?lab.scrollLeft:null;
+  main.innerHTML=`<div class="seg h">${tabs.map(([k,i,v])=>`<button data-htab="${k}" aria-pressed="${k===cur}"><em>${i} </em>${v}</button>`).join("")}</div>`
+    +{vet:()=>H().vet(),vax:vaxHTML,blood:()=>LB().html("blood"),urine:()=>LB().html("urine"),hist:()=>H().hist(),pr:prHTML}[cur]();
+  const q=$("#q");if(at&&q){q.focus();q.setSelectionRange(...at)}
+  const t=$(".lab");if(t){t.dataset.k=cur;t.scrollLeft=left===null?t.scrollWidth:left}   // видны свежие анализы, прежние — влево
 }
 function vaxHTML(){
-  const vs=mine(S.visits).filter(x=>x.vax_complex||x.vax_rabies||/привив|вакцин/i.test(x.reason||"")&&!/рекоменд|назнач|подготов|узнать/i.test(x.reason||"")).sort((a,b)=>b.day.localeCompare(a.day));
-  let h=`<button class="add" data-act="newvax">＋ Прививка</button>`;
-  h+=vs.length?`<div class="list"><div class="vx h"><span>Дата</span><span>Комплексная</span><span>Бешенство</span><span>Клиника</span></div>${vs.map(x=>`<button class="vx" data-visit="${x.id}"><b>${fmt(x.day)}</b><span data-l="Комплексная">${esc(x.vax_complex||"—")}</span><span data-l="Бешенство">${esc(x.vax_rabies||"—")}</span><span class="meta">${esc(x.clinic||"")}</span></button>`).join("")}</div>`:`<div class="empty">Прививок пока нет</div>`;
-  return h+`<section class="sec"><h2>Подготовка к прививке</h2>${schemesHTML(isVax)}</section>`;
+  return H().vax()+`<section class="sec"><h2>Подготовка к прививке</h2>${schemesHTML(isVax)}</section>`;
 }
 function prHTML(){
   return `<section class="sec"><h2>💊 Лекарства</h2>${medsHTML()}</section><section class="sec"><h2>🔁 Схемы процедур</h2>${schemesHTML(sc=>!isVax(sc))}</section>`;
@@ -531,20 +538,7 @@ function medModal(x){
   });
 }
 
-/* --- ветклиника --- */
-function vetHTML(){
-  const vs=mine(S.visits).sort((a,b)=>b.day.localeCompare(a.day));
-  let h=`<button class="add" data-act="newvisit">＋ Приём</button>`,y="";
-  if(!vs.length)return h+`<div class="empty">Дневник пуст</div>`;
-  for(const x of vs){
-    const yy=x.day.slice(0,4);
-    if(yy!==y){h+=`${y?"</div></section>":""}<section class="sec"><h2>${yy}</h2><div class="list">`;y=yy}
-    const n=x.next_on?daysBetween(today(),x.next_on):null;
-    h+=`<button class="vrow" data-visit="${x.id}"><span><span class="d">${fmt(x.day)}</span>${x.clinic?`<span class="meta">${esc(x.clinic)}</span>`:""}</span><span class="nm">${esc(x.reason||"приём")}</span>
-      <span class="vt">${x.done?`<span><i>Сделали</i>${esc(x.done)}</span>`:""}${x.vax_complex||x.vax_rabies?`<span><i>Прививка</i>${esc([x.vax_complex,x.vax_rabies&&"от бешенства: "+x.vax_rabies].filter(Boolean).join("; "))}</span>`:""}${x.prescribed?`<span><i>Назначили</i>${esc(x.prescribed)}</span>`:""}${x.next_on?`<span><i>Следующий</i>${fmt(x.next_on)}${x.next_why?" — "+esc(x.next_why):""}${n>=0&&n<=14?" "+dueBadge(x.next_on,14):""}</span>`:""}${x.note?`<span class="meta">${esc(x.note)}</span>`:""}</span></button>`;
-  }
-  return h+"</div></section>";
-}
+/* --- ветклиника: список, прививки, история — health.js --- */
 const hasVax=r=>!!(r.vax_complex||r.vax_rabies);
 // первый несделанный шаг-прививка в идущем круге схемы прививок, начатом не позже дня приёма
 function vaxStepFor(day){
@@ -561,7 +555,8 @@ function visitModal(x,pre){
   const e=x||{day:today(),clinic:last?.clinic||"",reason:"",done:"",prescribed:"",next_on:"",next_why:"",note:"",prep_days:30,...pre};
   openModal(`<h2>${x?"Приём":"Новый приём"}</h2>
     <div class="grid2"><div class="fld"><label for="vd">Дата</label><input id="vd" type="date" value="${e.day}"></div>
-      <div class="fld"><label for="vc">Клиника, врач</label><input id="vc" value="${esc(e.clinic||"")}"></div></div>
+      <div class="fld"><label for="vc">Клиника</label><input id="vc" value="${esc(e.clinic||"")}"></div></div>
+    ${ready()?`<div class="fld"><label for="vdr">Врач</label><input id="vdr" value="${esc(e.doctor||"")}"></div>`:""}
     <div class="fld"><label for="vr">Зачем пришли</label><input id="vr" value="${esc(e.reason||"")}" placeholder="Прививка, анализ крови…"></div>
     <div class="fld"><label for="vdn">Что сделали по факту</label><textarea id="vdn">${esc(e.done||"")}</textarea></div>
     <div class="fld"><label for="vp">Что назначили</label><textarea id="vp">${esc(e.prescribed||"")}</textarea></div>
@@ -580,6 +575,7 @@ function visitModal(x,pre){
     if(x)armDelete(m.querySelector("#vdel"),"Удалить запись?",()=>{closeModal();save(rm("p_visits",x.id),"Удалено")});
     m.querySelector("#vsave").onclick=()=>{
       const row={day:v("#vd")||today(),clinic:v("#vc"),reason:v("#vr"),done:v("#vdn"),prescribed:v("#vp"),next_on:v("#vn"),next_why:v("#vw"),note:v("#vo"),vax_complex:v("#vxc"),vax_rabies:v("#vxr"),prep_days:prepDays(m.querySelector("#vpd").value)};
+      if(ready())row.doctor=v("#vdr");
       // прививку записали впервые — шаг «Прививка» идущего круга схемы отмечается тем же днём
       const st=hasVax(row)&&!(x&&hasVax(x))?vaxStepFor(row.day):null,t=st&&S.tasks.find(k=>k.id===st.task_id);
       closeModal();save((async()=>{await (x?upd("p_visits",x.id,row):ins("p_visits",{...row,pet_id:P().id}));
@@ -700,6 +696,11 @@ function weightModal(w){
 let use=null;
 const U=()=>use||(use=makeUse({esc,fmt,today,addDays,daysBetween,plural,dueBadge,mine,P,openModal,closeModal,armDelete,toast,save,ins,upd,rm,wr,sb,$,S:()=>S}));
 function renderFood(){U().render(main)}
+/* ===== Документы — files.js, анализы — labs.js, приёмы, прививки, история — health.js ===== */
+let docs=null,labs=null,health=null;
+const D=()=>docs||(docs=makeDocs({esc,fmt,today,plural,mine,P,openModal,closeModal,armDelete,toast,save,ins,upd,rm,noNet,sb,S:()=>S,uid:()=>user.id}));
+const LB=()=>labs||(labs=makeLabs({esc,fmt,today,mine,P,openModal,closeModal,armDelete,toast,save,ins,upd,rm,S:()=>S,D}));
+const H=()=>health||(health=makeHealth({esc,fmt,today,addMonths,daysBetween,plural,dueBadge,mine,S:()=>S,D,ready}));
 
 /* ===== Профиль и заметки ===== */
 function renderProfile(){
@@ -734,7 +735,7 @@ function petModal(p){
     <div class="mact"><button class="btn danger left" id="adel">Удалить</button><button class="btn" data-close>Отмена</button><button class="btn pri" id="asave">Сохранить</button></div>`,m=>{
     m.classList.add("fixed");
     const v=id=>m.querySelector(id).value.trim()||null;
-    armDelete(m.querySelector("#adel"),"Удалить профиль и ВСЮ историю?",()=>{closeModal();save(rm("p_pets",p.id),"Профиль удалён")});
+    armDelete(m.querySelector("#adel"),"Удалить профиль и ВСЮ историю?",()=>{const ds=mine(S.docs);closeModal();save(rm("p_pets",p.id).then(()=>D().erase(ds)),"Профиль удалён")});
     m.querySelector("#asave").onclick=()=>{
       const row={name:v("#an")||p.name,birthday:v("#ab"),sex:v("#as"),breed:v("#abr"),color:v("#ac"),chip:v("#ach"),notes:v("#ao"),
         w_min:num(v("#wmin")),w_max:num(v("#wmax")),w_norm:num(v("#wnorm")),w_jump:Math.round(num(v("#wj"))||0)||null};
@@ -763,17 +764,20 @@ function noteModal(x){
 const HELP=[
   ["Как это связано с «Задачами»","Все напоминания живут в «Задачах»: там же пуши на телефон и утренняя проверка. Задачи с пометкой питомца видны в обоих приложениях — это одна и та же задача, отметили в одном месте — отмечено и в другом. Новые задачи отсюда попадают в раздел «Питомцы»."],
   ["Уведомления","Пуши на телефон включаются в «Задачах» (⚙ → «Уведомления»): все напоминания отсюда приходят оттуда. Новая задача отсюда появляется и в «Задачах» — в разделе «Питомцы», со значком питомца; отметили здесь — отмечено и там. Повтор, который здесь не настроить, меняется в «Задачах». Задачи, созданные из лекарств, схем, приёмов или корма, меняются там, откуда созданы."],
-  ["Загрузка из файла","⚙ → «Загрузить из файла»: файл готовит Claude — вес, приёмы у врача, корм, заметки для выбранного питомца. Что уже есть, не задваивается. Загруженные раньше приёмы обновляются, только если ты их не меняла. «Скачать копию» — сохранить всё в файл."],
+  ["Загрузка из файла","⚙ → «Загрузить из файла»: файл готовит Claude — вес, приёмы у врача, корм, заметки для выбранного питомца. Что уже есть, не задваивается. В файле могут быть и анализы с документами: их много, поэтому загрузка идёт минуту-две, окно не закрывай; прервалось — загрузи тот же файл ещё раз, продолжит с того же места. Загруженные раньше приёмы обновляются, только если ты их не меняла. «Скачать копию» — сохранить записи в файл (сами документы туда не входят)."],
   ["Профиль","Имя, вид, порода, день рождения и заметки (что любит и не любит, важное про здоровье). День рождения попадает в «Задачи» ежегодным событием; имя — то же, что у значка питомца в «Задачах»."],
   ["Сегодня","Красная плашка — то, что пора было сделать, а не сделано. Ниже — дела на сегодня, «Скоро» на 30 дней вперёд (жёлтым — когда уже пора готовиться) и регулярный уход. Щелчок по названию — изменить."],
   ["Снять отметку","Отметила по ошибке: сегодняшнее — нажми ✓ ещё раз у зачёркнутой строки; задачу из лекарства, приёма или схемы — щёлкни по названию → «Снять последнюю отметку»; сделанный шаг схемы — щёлкни по нему → «Снять отметку»."],
   ["Задача «Записаться»","За 30 дней до следующего приёма или до прививки в «Задачах» появляется «Записаться: …» и висит, пока не отметишь. На сам день — своя задача. Сколько дней — поле «Записаться за, дней» у приёма и у схемы; пусто — не нужна. Если до срока уже меньше, задача не создаётся."],
-  ["Ветклиника","Дневник приёмов по годам: зачем пришли, что сделали по факту, что назначили. Щелчок по строке — открыть. «Следующий приём» сразу становится задачей; «через полгода» и другие кнопки считают от даты приёма. В скобках после лекарства — от чего его обычно применяют, это не диагноз."],
-  ["Прививки","Все прививки по датам. Это те же приёмы ветклиники: прививка записана в приёме, поэтому ничего не задваивается. Ниже — схема подготовки: цепочка шагов, например: от блох → через 5 дней от глистов → через 10 дней прививка (интервалы — как скажет врач). «Начать» — каждому шагу появляется задача. Отметила шаг позже или раньше (по кружку или названию) — сроки следующих сдвигаются сами. Шаг перенесли (например, клиника перенесла анализ) — щёлкни по шагу → «Перенести на…»: задача в «Задачах» переедет, следующие шаги посчитаются от новой даты. Сдвинула начало — сдвинутся несделанные. После последнего шага новый круг ставится сам через заданное число месяцев. Изменения схемы касаются новых кругов. Записала прививку в приёме — шаг «Прививка» идущего круга отмечается сам, тем же днём."],
+  ["Ветклиника","Дневник приёмов по годам: зачем пришли, что сделали по факту, что назначили. Щелчок по строке — открыть. Поиск находит слово в любом поле приёма: диагноз, лекарство, врач, клиника, дата. «Следующий приём» сразу становится задачей; «через полгода» и другие кнопки считают от даты приёма. В скобках после лекарства — от чего его обычно применяют, это не диагноз."],
+  ["Документы","Под приёмом — «📄 Документ» (или сколько их): откроется на весь экран, ‹ › — листать, нажатие на лист — крупнее, ✎ — название или удалить, ＋ — добавить ещё. «＋ документ» — под приёмом, где документа нет: фото или PDF до 10 МБ, фото само уменьшится. Один лист бывает у нескольких приёмов: «Убрать отсюда» убирает его только у этого. Удалила приём — его документы остаются, кнопка «Документы без приёма» под списком. Документы закрыты: открываются только под твоим входом."],
+  ["Прививки","Все прививки по датам: комплексная и от бешенства за один день — одна строка. «Прошло с прошлой» — сколько времени между датами; больше 12 месяцев — строка жёлтая. Сверху — сколько прошло с последней. Это те же приёмы ветклиники: прививка записана в приёме, поэтому ничего не задваивается. Ниже — схема подготовки: цепочка шагов, например: от блох → через 5 дней от глистов → через 10 дней прививка (интервалы — как скажет врач). «Начать» — каждому шагу появляется задача. Отметила шаг позже или раньше (по кружку или названию) — сроки следующих сдвигаются сами. Шаг перенесли (например, клиника перенесла анализ) — щёлкни по шагу → «Перенести на…»: задача в «Задачах» переедет, следующие шаги посчитаются от новой даты. Сдвинула начало — сдвинутся несделанные. После последнего шага новый круг ставится сам через заданное число месяцев. Изменения схемы касаются новых кругов. Записала прививку в приёме — шаг «Прививка» идущего круга отмечается сам, тем же днём."],
+  ["Анализ крови и мочи","Каждый столбец — один бланк, норма — та, что напечатана в нём. Красное — вне нормы своего бланка. Стрелка — больше или меньше, чем в прошлый раз: зелёная — ближе к норме, красная — дальше от неё; серая — в норме, или норма в бланке другая (другая клиника), и сравнивать нечестно. Это только цифры, не диагноз. Нажми на дату — откроется бланк; на клинику под датой — изменить. «＋ Анализ»: показатели и норма подставляются из прошлого бланка той же клиники, лишние оставь пустыми. Анализ без показателей попадает в список «Бланков нет на руках»."],
+  ["История","Жизнь по годам, собирается сама из приёмов. Синяя полоса — плановое: прививки, кастрация, одиночный анализ. Красная — лечение: приёмы с перерывом до 40 дней считаются одним. Зелёная строка — три месяца и больше без приёмов; это значит только, что записей нет. Нажми на строку — откроется первый её приём в «Ветклинике»."],
   ["Процедуры и лекарства","Вкладка скрыта, пока не нужна: включается в ⚙ галочкой, данные не теряются. Идёт курс лекарства — она видна сама. Лекарство: с какого числа и на сколько дней (или по какое число включительно), сколько за раз, сколько раз в день и раз в сколько дней. Приложение само считает дни, приёмы и сколько всего нужно. Каждый приём — задача с напоминанием в своё время; после последнего дня она закончится сама. «Закончить сегодня» — если врач отменил раньше. «Дано» считается по отметкам за последние 90 дней. Там же — другие схемы процедур, они работают как схема прививки."],
   ["Вес","Записываешь вес (можно в граммах: 4520). Зелёная полоса на графике — обычная зона, пунктир — обычный вес; зона и порог скачка меняются в профиле. Красная точка — вне зоны или скачок больше порога меньше чем за полтора месяца. Первый год (от дня рождения) — рост: серые точки без предупреждений. Резкий скачок или дату в будущем приложение переспросит до записи. Если в «Задачах» есть задача «Взвесить…», она отметится сама."],
   ["Что используем","Корм, наполнитель и свои блоки («＋ Создать блок», ✎ — переименовать или удалить пустой). У записи — картинка, бренд, даты «с … по …» («по» пусто — значит сейчас), когда куплено, заметка. Перенести в другой блок — поле «Блок». Новый корм или наполнитель закрывает прежний днём раньше; в своих блоках несколько средств живут рядом. «Проверить до» — у корма, назначенного на срок: за неделю придёт задача спросить врача. Корм закончили или сменили раньше — несделанная задача сама уйдёт из «Задач», об этом предупредит строка в окне."],
-  ["Без интернета","Приложение открывается и без связи — с тем, что загрузилось в последний раз. Записывать вес, корм, лекарства, приёмы, заметки, начинать курс или круг схемы и отмечать дозы и процедуры можно как обычно: всё хранится на устройстве, внизу видно «Нет связи · отправлю позже: N». Связь вернулась — уйдёт само, по одному разу; день отметки — когда ты её поставила, а не когда она дошла. Исправила одно и то же на двух устройствах — останется более новое. Пуши от новых записей придут, когда они отправятся. Только с интернетом: загрузить из файла, удалить профиль, выйти."],
+  ["Без интернета","Приложение открывается и без связи — с тем, что загрузилось в последний раз. Записывать вес, корм, лекарства, приёмы, заметки, начинать курс или круг схемы и отмечать дозы и процедуры можно как обычно: всё хранится на устройстве, внизу видно «Нет связи · отправлю позже: N». Связь вернулась — уйдёт само, по одному разу; день отметки — когда ты её поставила, а не когда она дошла. Исправила одно и то же на двух устройствах — останется более новое. Пуши от новых записей придут, когда они отправятся. Документы сохраняются на устройстве и открываются без связи (если в телефоне включена экономия трафика — только те, что уже открывала). Только с интернетом: добавить или удалить документ, загрузить из файла, удалить профиль, выйти."],
   ["Ошибки","Если что-то сломалось, программа сама записывает это на устройство: «Ошибки: N» внизу этой справки. Там время и место сбоя, отказы базы и когда не было связи. «Скопировать» — и прислать Claude. Данных питомца, почты и паролей в журнале нет. Хранится 30 последних ошибок за 30 дней, у каждого устройства свои; одинаковые складываются в одну строку «×2». Программа не открылась совсем — внизу пустого экрана появится полоска «Программа не запустилась» с той же кнопкой."],
   ["Версия","Номер версии — внизу этой справки (дата и время выкладки). Если приложение давно открыто, а на сайте вышла новая версия, вверху появится «Есть новая версия» — нажми «Обновить»."],
 ];
@@ -798,10 +802,12 @@ function openGear(){openModal(`<h2>Настройки</h2>
   f.onchange=async()=>{const file=f.files[0];if(!file)return;
     try{const d=JSON.parse(await file.text());closeModal();await importData(d)}catch(e){toast("Не удалось прочитать файл: "+e.message)}};
 })}
-/* загрузка из файла: {weights:[{day,kg,note}], visits:[{day,clinic,reason,done,prescribed,note,vax_complex,vax_rabies,was}], periods:[{type,block,name,brand,…}], notes:[{title,body}]}
-   Уже загруженный приём обновляется, только если поле сейчас такое же, как в was (Юля его не меняла); прививки — только в пустые поля. */
+/* загрузка из файла: {weights:[{day,kg,note}], visits:[{day,clinic,reason,done,prescribed,note,vax_complex,vax_rabies,was}], periods:[{type,block,name,brand,…}], notes:[{title,body}],
+   labs:[{kind,day,clinic,note,rows}], docs:[{title,file:"data:…",visits:[дни],labs:[{kind,day}]}]}
+   Уже загруженный приём обновляется, только если поле сейчас такое же, как в was (Юля его не меняла); прививки и врач — только в пустые поля. */
 async function importData(d){
   if(!await load()){noNet();return}   // сверяем со свежим: на экране могло быть старое (правила с телефона)
+  if(!ready()&&((d.labs||[]).length||(d.docs||[]).length||(d.visits||[]).some(x=>x.doctor)))return toast("Не удалось загрузить: база ещё не обновлена для анализов и документов",7000);
   const p=P(),key=(...a)=>a.map(x=>String(x??"").trim().toLowerCase()).join("|"),same=(a,b)=>String(a??"").replace(/\r/g,"").trim()===String(b??"").replace(/\r/g,"").trim();
   const have={w:new Set(mine(S.weights).map(x=>key(x.day,(+x.kg).toFixed(3)))),
     p:new Set(mine(S.periods).map(x=>key(x.type,x.name,x.start_on))),n:new Set(mine(S.notes).map(x=>key(x.title)))};
@@ -814,13 +820,13 @@ async function importData(d){
     const e=onDay.find(v=>key(v.reason)===key(x.reason))||(onDay.length===1&&fv.filter(y=>y.day===x.day).length===1?onDay[0]:null);
     if(!e){
       // следующий приём ставим, только если он ещё впереди (иначе получится старая задача)
-      V.push({pet_id:p.id,day:x.day,clinic:x.clinic||null,reason:x.reason||null,done:x.done||null,prescribed:x.prescribed||null,note:x.note||null,vax_complex:x.vax_complex||null,vax_rabies:x.vax_rabies||null,
+      V.push({pet_id:p.id,day:x.day,clinic:x.clinic||null,reason:x.reason||null,done:x.done||null,prescribed:x.prescribed||null,note:x.note||null,vax_complex:x.vax_complex||null,vax_rabies:x.vax_rabies||null,...(ready()?{doctor:x.doctor||null}:{}),
         next_on:isDay(x.next_on)&&x.next_on>=today()?x.next_on:null,next_why:x.next_why||null,prep_days:x.prep_days??30});
       continue;
     }
     const patch={};let touched=false;
     for(const f of ["clinic","reason","done","prescribed","note"])if(x.was&&f in x.was&&!same(e[f],x[f])){if(same(e[f],x.was[f]))patch[f]=x[f]||null;else touched=true}
-    for(const f of ["vax_complex","vax_rabies"])if(x[f]&&!e[f])patch[f]=x[f];
+    for(const f of ["vax_complex","vax_rabies","doctor"])if(x[f]&&!e[f])patch[f]=x[f];
     if(touched)kept++;
     if(Object.keys(patch).length)VU.push([e.id,patch]);
   }
@@ -828,28 +834,49 @@ async function importData(d){
     check_on:isDay(x.check_on)&&x.check_on>=today()?x.check_on:null,note:x.note||null},block:x.block})).filter(x=>!have.p.has(key(x.row.type,x.row.name,x.row.start_on)));
   const N=(d.notes||[]).filter(x=>x.title).map(x=>({pet_id:p.id,title:x.title,body:x.body||null,pinned:!!x.pinned})).filter(x=>!have.n.has(key(x.title)));
   const bday=!p.birthday&&isDay(d.pet?.birthday)?d.pet.birthday:null;
-  const total=W.length+V.length+PR.length+N.length+(bday?1:0);
+  // анализ без показателей («бланка нет») не добавляем, если за этот день уже есть любой
+  const hasLab=x=>mine(S.labs).some(l=>l.kind===x.kind&&l.day===x.day&&(!(x.rows||[]).length||(l.rows||[]).length&&key(l.clinic)===key(x.clinic))),L=(d.labs||[]).filter(x=>["blood","urine"].includes(x.kind)&&isDay(x.day)&&!hasLab(x))
+    .map(x=>({pet_id:p.id,kind:x.kind,day:x.day,clinic:x.clinic||null,note:x.note||null,doc_ids:[],rows:(x.rows||[]).filter(r=>r.n).map(r=>({g:String(r.g||""),n:String(r.n),u:String(r.u||""),lo:num(r.lo),hi:num(r.hi),v:typeof r.v==="number"?r.v:String(r.v??"")}))}));
+  const haveD=new Set(mine(S.docs).map(x=>key(x.title))),DC=(d.docs||[]).filter(x=>x.title&&/^data:(image\/jpeg|application\/pdf);base64,/.test(x.file||"")&&!haveD.has(key(x.title)));
+  const total=W.length+V.length+PR.length+N.length+L.length+DC.length+(bday?1:0);
   const left=kept?`, не тронуто (менялись у тебя): ${kept}`:"";
   if(!total&&!VU.length)return toast("Новых записей в файле нет — всё уже загружено"+left,6000);
-  if(!confirm(`Загрузить для «${p.name}»: взвешиваний ${W.length}, приёмов ${V.length}, корм и средства ${PR.length}, заметок ${N.length}${bday?", день рождения "+fmt(bday):""}${VU.length?"; обновить приёмов "+VU.length:""}${left}?`))return;
+  if(!confirm(`Загрузить для «${p.name}»: взвешиваний ${W.length}, приёмов ${V.length}, корм и средства ${PR.length}, заметок ${N.length}${L.length?", анализов "+L.length:""}${DC.length?", документов "+DC.length:""}${bday?", день рождения "+fmt(bday):""}${VU.length?"; обновить приёмов "+VU.length:""}${left}?`))return;
   const put=(t,rows)=>rows.length?wr(sb.from(t).insert(rows)):null;
   await save((async()=>{
     const ids=new Map();
     for(const b of new Set(PR.filter(x=>x.row.type==="other"&&x.block).map(x=>x.block)))ids.set(b,await U().blockId(b));
     // ряды с одинаковым набором полей — иначе база ругается
     const rows=PR.map(x=>({...x.row,block_id:ids.get(x.block)||null}));
-    await Promise.all([put("p_weights",W),put("p_visits",V),put("p_periods",rows),put("p_notes",N),bday?upd("p_pets",p.id,{birthday:bday}):null,...VU.map(([id,r])=>upd("p_visits",id,r))]);
+    await Promise.all([put("p_weights",W),put("p_visits",V),put("p_periods",rows),put("p_notes",N),put("p_labs",L),bday?upd("p_pets",p.id,{birthday:bday}):null,...VU.map(([id,r])=>upd("p_visits",id,r))]);
+    if(DC.length)await loadDocs(DC,d.docs);
     toast(`Загружено: ${total}, обновлено приёмов: ${VU.length}${left}`,6000);
   })());
+}
+// документы из файла — по одному, после приёмов и анализов: к ним и прикладываются. Прервалось — загруженные останутся, повтор продолжит
+async function loadDocs(list,all){
+  if(!await load())throw new Error("нет связи — документы не загружены, загрузи файл ещё раз");
+  let n=0;
+  for(const x of list){
+    toast(`Документы: ${++n} из ${list.length}…`,120000);
+    const bin=atob(x.file.slice(x.file.indexOf(",")+1)),a=new Uint8Array(bin.length);for(let i=0;i<a.length;i++)a[i]=bin.charCodeAt(i);
+    const labs=mine(S.labs).filter(l=>(x.labs||[]).some(k=>k.kind===l.kind&&k.day===l.day));
+    try{
+      const id=await D().put(new Blob([a],{type:x.file.slice(5,x.file.indexOf(";"))}),{title:x.title,ord:all.indexOf(x),visit_ids:mine(S.visits).filter(v=>(x.visits||[]).includes(v.day)).map(v=>v.id)});
+      for(const l of labs){l.doc_ids=[...(l.doc_ids||[]),id];await upd("p_labs",l.id,{doc_ids:l.doc_ids})}
+    }catch(e){throw new Error(`${e.message||"сбой"}. Документов загружено ${n-1} из ${list.length} — загрузи тот же файл ещё раз`)}
+  }
 }
 function exportFile(){
   const p=P();if(!p)return;
   const pick=(rows,f)=>mine(rows).map(x=>Object.fromEntries(f.map(k=>[k,x[k]])));
   const d={pet:{name:p.name,kind:p.kind,birthday:p.birthday,sex:p.sex,breed:p.breed,color:p.color,chip:p.chip,notes:p.notes},
-    weights:pick(S.weights,["day","kg","note"]),visits:pick(S.visits,["day","clinic","reason","done","prescribed","next_on","next_why","prep_days","vax_complex","vax_rabies","note"]),
+    weights:pick(S.weights,["day","kg","note"]),visits:pick(S.visits,["day","clinic","doctor","reason","done","prescribed","next_on","next_why","prep_days","vax_complex","vax_rabies","note"]),
     periods:mine(S.periods).map(x=>({...Object.fromEntries(["type","name","brand","reason","start_on","end_on","check_on","bought_on","note"].map(k=>[k,x[k]])),block:U().blockOf(x)?.name||null})),notes:pick(S.notes,["title","body","pinned"]),
     meds:pick(S.meds,["name","unit","amount","times","every_days","start_on","end_on","stopped_on","reason","note"]),
-    schemes:pick(S.schemes,["name","steps","repeat_months","remind_days","prep_days"])};
+    schemes:pick(S.schemes,["name","steps","repeat_months","remind_days","prep_days"]),
+    labs:mine(S.labs).map(x=>({kind:x.kind,day:x.day,clinic:x.clinic,note:x.note,rows:x.rows})),
+    docs:mine(S.docs).map(x=>({title:x.title,visits:S.visits.filter(v=>x.visit_ids.includes(v.id)).map(v=>v.day),labs:S.labs.filter(l=>l.doc_ids.includes(x.id)).map(l=>({kind:l.kind,day:l.day}))}))};
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([JSON.stringify(d,null,1)],{type:"application/json"}));
   a.download=`питомцы-${p.name}-${today()}.json`;
@@ -890,7 +917,7 @@ function toast(msg,ms){let el=$(".toast");if(!el){el=document.createElement("div
 /* ---------- щелчки ---------- */
 const byId=(list,id)=>list.find(x=>x.id===id);
 document.addEventListener("click",e=>{
-  const b=e.target.closest("button,[data-task],[data-step]");if(!b)return;
+  const b=e.target.closest("button,[data-task],[data-step],[data-visit],[data-lab]");if(!b)return;
   const d=b.dataset;
   if(d.act==="retry"){if(!b.disabled){b.disabled=true;b.textContent="Пробую…";setTimeout(load,600)}return}
   if(!S)return;
@@ -912,6 +939,14 @@ document.addEventListener("click",e=>{
   if(d.rundel){const r=byId(S.runs,d.rundel);if(confirm("Убрать этот круг? Несделанные задачи удалятся."))save(rm("p_runs",r.id),"Убрано");return}
   if(d.med)return medModal(byId(S.meds,d.med));
   if(d.medstop){const x=byId(S.meds,d.medstop);if(confirm("Закончить курс «"+x.name+"» сегодня?"))save(upd("p_meds",x.id,{stopped_on:today()<x.start_on?x.start_on:today()}),"Курс закончен");return}
+  if(d.doc){const ids=d.doc.split(","),v=byId(S.visits,ids[0]);if(v)D().view(D().ofVisits(ids),0,{visit:v,ids});return}
+  if(d.docadd){const v=byId(S.visits,d.docadd);if(v)D().add({visit:v});return}
+  if(d.lostdocs)return D().view(D().orphans(),0,{});
+  if(d.labdoc){const x=byId(S.labs,d.labdoc);if(x)D().view(D().ofLab(x),0,{lab:x});return}
+  if(d.lab){const x=byId(S.labs,d.lab);if(x)LB().modal(x);return}
+  if(d.newlab)return LB().modal(null,d.newlab);
+  if(d.only){LB().setOnly(d.only);render();return}
+  if(d.go){hTab="vet";ls.set("htab",hTab);H().clear();render();const r=main.querySelector(`[data-visit="${d.go}"]`);if(r){r.scrollIntoView({block:"center"});r.focus({preventScroll:true})}return}
   if(d.visit)return visitModal(byId(S.visits,d.visit));
   if(d.weight)return weightModal(byId(S.weights,d.weight));
   if(d.period){const x=byId(S.periods,d.period);return U().periodModal(x,x.type)}
@@ -932,6 +967,8 @@ document.addEventListener("click",e=>{
     case"editpet":return petModal(P());
   }
 });
+// строки-кнопки (внутри них свои кнопки) — и с клавиатуры
+document.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target.matches('[role="button"][tabindex]')){e.preventDefault();e.target.click()}});
 // у кнопок-значков при наведении — подсказка с названием
 document.addEventListener("mouseover",e=>{const b=e.target.closest("[aria-label]");if(b&&!b.title)b.title=b.getAttribute("aria-label")});
 
@@ -939,7 +976,7 @@ if(OFF.savedUser())setUser(OFF.savedUser());   // не ждать, пока supa
 navigator.storage?.persist?.().catch(()=>{});   // просьба браузеру не чистить данные приложения
 if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="127.0.0.1"))navigator.serviceWorker.register("sw.js").catch(e=>console.error(e));
 // для автотестов заглушки (test-mock.html?test): расчёты лекарств, дат и веса
-if(window.DB)window.PETS_T={S:()=>S,load,sb,course,medDays,addDays,addMonths,daysBetween,plural,n2,num,wFlags};
+if(window.DB)window.PETS_T={S:()=>S,load,sb,course,medDays,addDays,addMonths,daysBetween,plural,n2,num,wFlags,H:H(),LB:LB(),D:D(),importData};
 })();
 
 // Версия на экране и сверка с сайтом (ревизия 22.11.2026). Номер — в version.js: каждая выкладка ставит новый

@@ -407,12 +407,205 @@ def c8(a):
     a.eq(lambda: a.js("async()=>(await supabase.createClient().auth.getUser()).data.user.user_metadata.pets.cat"), "Тимоша", "Имя для «Задач»")
 
 
+def health(a, name):
+    tab(a, "health")
+    a.click(f'[data-htab="{name}"]')
+
+
+def fits(a, what):
+    a.eq(a.js("()=>document.documentElement.scrollWidth<=innerWidth"), True, what + ": экран не шире окна")
+
+
+def add_doc(a, where, names):
+    """нажать «＋ документ» и выбрать файлы"""
+    with a.p.expect_file_chooser() as f:
+        a.click(where)
+    f.value.set_files([dict(name=n, mimeType="application/pdf" if n.endswith("pdf") else "image/png", buffer=b"%PDF-1.4 test" if n.endswith("pdf") else PNG) for n in names])
+
+
+def viewer(a, title):
+    expect(a.p.locator(".dv .t span"), "Название документа").to_have_text(title)
+    expect(a.p.locator(".dv .im img, .dv .im a"), "Документ не открылся").to_have_count(1)
+
+
+def c9(a):
+    a.step("поиск по приёмам и «Врач»")
+    health(a, "vet")
+    fits(a, "Ветклиника")
+    n = a.p.locator(".vrow").count()
+    a.p.locator("#q").fill("сидорчук")
+    expect(a.p.locator(".vrow"), "Найдено по врачу").to_have_count(1)
+    expect(a.p.locator("#qn"), "Счёт найденного").to_have_text("нашлось 1")
+    expect(a.p.locator(".vrow mark"), "Подсветка").to_have_text("Сидорчук")
+    a.p.locator("#q").fill("<горла> &")
+    expect(a.p.locator(".vrow mark"), "Знаки < и & не ломают").to_have_text("<горла> &")
+    a.js("()=>PETS_T.load()")
+    a.eq(a.js("()=>document.activeElement.id+document.querySelectorAll('.vrow').length"), "q1", "Перечитали базу — поиск и курсор на месте")
+    a.p.locator("#q").fill("такого нет")
+    expect(a.p.locator("#rows"), "Пустой поиск").to_have_text("Не нашлось")
+    a.p.locator("#q").fill("")
+    expect(a.p.locator(".vrow"), "Поиск очищен").to_have_count(n)
+    a.click(a.p.locator(".vrow", has_text="Повторный осмотр").locator(".nm"))
+    a.p.locator("#vdr").fill("Иванчук")
+    a.click("#vsave")
+    a.eq(lambda: base(a, "DB.p_visits.find(v=>v.reason==='Повторный осмотр').doctor"), "Иванчук", "Врач в базе")
+    a.step("прививки")
+    health(a, "vax")
+    fits(a, "Прививки")
+    a.eq(a.js("()=>[...document.querySelectorAll('.vx:not(.h)')].map(r=>r.querySelector('.gap').textContent+(r.classList.contains('w')?'!':''))"), ["12 мес 1 дн!", "первая"], "Промежутки, жёлтая одна")
+    a.eq(a.js("()=>!!document.querySelector('.vline b').textContent"), True, "Строка «С последней прошло»")
+    a.step("анализ крови")
+    health(a, "blood")
+    fits(a, "Анализ крови")
+    cells = "()=>[...document.querySelectorAll('.lab tbody tr:not(.g)')].map(r=>r.cells[0].firstChild.textContent+': '+[...r.cells].slice(2).map(c=>c.textContent+(c.className.includes('out')?'!':'')+(c.querySelector('.near')?' ближе':c.querySelector('.far')?' дальше':'')).join(' / '))"
+    a.eq(a.js(cells), ["Креатинин: 14060–150 / 200↑! / 175↓! ближе", "Глюкоза: 4,43–6 / 5↑ / 5,5↑", "Альбумин: — / 20! / 18↓! дальше", "Гемоглобин: 13090–150 / 149↑ / 120↓", "Тромбоциты: — / в работе / 310"], "Таблица")
+    a.click('[data-only="out"]')
+    a.eq(a.js("()=>[...document.querySelectorAll('.lab tbody tr:not(.g)')].length"), 2, "«Были вне нормы»")
+    a.click('[data-only="all"]')
+    expect(a.p.locator(".miss"), "Список «Бланков нет на руках»").to_have_count(1)
+    a.step("новый анализ: показатели и норма из прошлого бланка")
+    a.click('[data-newlab="blood"]')
+    a.eq(a.js("()=>[...document.querySelectorAll('#lrs .lr')].map(r=>[...r.querySelectorAll('input')].map(i=>i.value).join('|')).slice(0,2)"), ["Креатинин||70|160|мкмоль/л", "Глюкоза||3,3|6,3|ммоль/л"], "Подставлено")
+    a.p.locator('[data-k="v"]').first.fill("150,5")
+    a.p.locator('[data-k="lo"]').first.fill("abc")
+    a.click("#lsave")
+    expect(a.p.locator(".toast"), "Норма не числом").to_contain_text("Норма — числом")
+    a.p.locator('[data-k="lo"]').first.fill("70")
+    a.click("#lsave")
+    a.eq(lambda: base(a, "DB.p_labs.filter(l=>l.day===x).map(l=>l.rows)", day()), [[dict(g="Биохимия", n="Креатинин", u="мкмоль/л", lo=70, hi=160, v=150.5)]], "Анализ в базе — только заполненное")
+    a.click(".le >> nth=-1")
+    a.click("#ldel")
+    a.click("#ldel")
+    a.eq(lambda: base(a, "DB.p_labs.filter(l=>l.day===x).length", day()), 0, "Анализ удалён")
+    a.step("история → приём")
+    health(a, "hist")
+    fits(a, "История")
+    a.click(a.p.locator(".ev.tr", has_text="Чихает"))
+    a.eq(a.js("()=>document.activeElement.textContent.includes('Сидорчук')"), True, "Открылся первый приём лечения")
+    a.step("с клавиатуры")
+    a.p.keyboard.press("Enter")
+    expect(a.p.locator("#vr"), "Приём открылся по Enter").to_have_value("Чихает")
+
+
+def c10(a):
+    a.step("просмотр документов")
+    health(a, "vet")
+    a.click(a.p.locator("[data-doc]", has_text="2 документа"))
+    viewer(a, "Бланк 12.10.2026, 1")
+    a.click('.dv [data-n="1"]')
+    viewer(a, "Бланк 12.10.2026, 2")
+    a.p.keyboard.press("Escape")
+    expect(a.p.locator(".dv"), "Просмотр закрылся").to_have_count(0)
+    a.step("добавить фото и PDF")
+    row = a.p.locator(".vrow", has_text="Повторный осмотр")
+    add_doc(a, row.locator("[data-docadd]"), ["1.png", "2.pdf"])
+    a.p.locator("#dt").fill("Лист")
+    a.click("#dsave")
+    expect(row.locator("[data-doc]"), "Документы под приёмом").to_have_text("📄 2 документа")
+    a.eq(base(a, "DB.p_docs.filter(d=>d.title.startsWith('Лист,')).map(d=>[d.title,d.mime,DB.files[d.path].slice(5,20)])"), [["Лист, 1", "image/jpeg", "image/jpeg;base"], ["Лист, 2", "application/pdf", "application/pdf"]], "Файлы в хранилище")
+    a.click(row.locator("[data-doc]"))
+    viewer(a, "Лист, 1")
+    a.step("удалить")
+    a.click(".dv [data-e]")
+    a.click("#ddel")
+    a.click("#ddel")
+    a.eq(lambda: base(a, "[DB.p_docs.filter(d=>d.title==='Лист, 1').length,Object.keys(DB.files).length]"), [0, 4], "Документ и файл удалены")
+    a.step("общий документ приёма и анализа: убрать только отсюда")
+    a.click(a.p.locator(".vrow", has_text="Капли в нос").locator("[data-doc]"))
+    viewer(a, "Лист приёма 02.04.2025")
+    a.click(".dv [data-e]")
+    a.click("#ddel")
+    a.click("#ddel")
+    a.eq(lambda: base(a, "DB.p_docs.filter(d=>d.title.startsWith('Лист приёма')).map(d=>d.visit_ids.length)"), [0], "У приёма убран, документ остался")
+    health(a, "blood")
+    a.click(".dl >> nth=0")
+    viewer(a, "Лист приёма 02.04.2025")
+    a.click(".dv [data-x]")
+    a.step("сбой хранилища — без пустых записей")
+    n = base(a, "DB.p_docs.length")
+    health(a, "vet")
+    a.js("()=>{NET.badUp=1}")
+    add_doc(a, a.p.locator("[data-docadd]").first, ["1.png"])
+    a.click("#dsave")
+    expect(a.p.locator(".toast"), "Честный отказ").to_contain_text("Не удалось сохранить")
+    a.eq(base(a, "DB.p_docs.length"), n, "Лишней строки нет")
+    a.bad.clear()  # отказ — нарочно
+    a.step("приём и анализ удалили — документы не потерялись")
+    a.js("()=>{NET.badUp=0;return PETS_T.sb.from('p_visits').delete().eq('id',DB.p_visits.find(v=>v.reason==='Анализ крови').id).then(()=>PETS_T.sb.from('p_labs').delete().eq('id',DB.p_labs.find(l=>l.day==='2026-10-12').id)).then(()=>PETS_T.load())}")
+    a.click("[data-lostdocs]")
+    viewer(a, "Бланк 12.10.2026, 1")
+    a.eq(base(a, "DB.p_docs.length"), n, "Документы на месте")
+
+
+def c11(a):
+    a.step("документы сами сохранились на устройстве")
+    a.eq(lambda: a.js("()=>NET.down"), 3, "Скачано документов")
+    net(a, True)
+    reopen(a)
+    health(a, "vet")
+    a.click(a.p.locator("[data-doc]", has_text="2 документа"))
+    viewer(a, "Бланк 12.10.2026, 1")
+    a.click(".dv [data-a]")
+    expect(a.p.locator(".toast"), "Добавить документ без связи").to_contain_text("только с интернетом")
+    a.step("анализ без связи")
+    health(a, "urine")
+    a.click('[data-newlab="urine"]')
+    a.click("[data-addrow]")
+    a.p.locator('[data-k="n"]').fill("Проба")
+    a.p.locator('[data-k="v"]').fill("отр.")
+    a.click("#lsave")
+    expect(a.p.locator(".lab tbody tr:not(.g)"), "Анализ на экране").to_have_count(1)
+    health(a, "vet")
+    reopen(a)
+    health(a, "urine")
+    expect(a.p.locator(".lab tbody tr:not(.g)"), "Анализ на экране после закрытия").to_have_count(1)
+    a.eq(scr(a, "S.labs.filter(l=>l.kind==='urine').length"), 1, "Анализ пережил закрытие")
+    a.eq(base(a, "DB.p_labs.filter(l=>l.kind==='urine').length"), 0, "В базе до связи")
+    a.js("async()=>{NET.lose=1;NET.off=false;await OFF.sync()}")
+    net(a, False)
+    sent(a)
+    a.eq(base(a, "DB.p_labs.filter(l=>l.kind==='urine').map(l=>l.rows[0].v)"), ["отр."], "В базе — один")
+
+
+def c12(a):
+    a.step("база ещё без обновления: всё старое работает, нового не видно")
+    a.js("()=>{window.OLD=true;return PETS_T.load()}")
+    health(a, "vet")
+    a.eq(a.js("()=>[...document.querySelectorAll('[data-htab]')].map(b=>b.dataset.htab).join()"), "vet,vax,hist,pr", "Вкладки")
+    a.eq(a.js("()=>document.querySelectorAll('.pp').length"), 0, "Кнопок документов нет")
+    a.click("[data-act=newvisit]")
+    a.eq(a.p.locator("#vdr").count(), 0, "Поля «Врач» нет")
+    a.p.locator("#vr").fill("Узи")
+    a.click("#vsave")
+    a.eq(lambda: base(a, "DB.p_visits.filter(v=>v.reason==='Узи').length"), 1, "Приём записан")
+    a.step("загрузка из файла: сбой посередине и повтор")
+    a.js("()=>{window.OLD=false;window.confirm=()=>true;return PETS_T.load()}")
+    imp = """([png,bad])=>{const up=supabase,F='data:image/jpeg;base64,'+png;NET.badUp=0;let n=0;
+      if(bad)Object.defineProperty(NET,'badUp',{configurable:true,get:()=>++n>1});else{delete NET.badUp}
+      return PETS_T.importData({visits:[{day:'2025-04-20',reason:'Повторный осмотр',doctor:'Врач'},{day:'2025-04-02',reason:'Чихает',doctor:'Другой'},{day:'2023-01-01',reason:'Новый',doctor:'Врач'}],
+        labs:[{kind:'blood',day:'2023-01-01',clinic:'К',rows:[{g:'Биохимия',n:'X',u:'',lo:1,hi:null,v:2}]},{kind:'blood',day:'2025-06-10',note:'уже есть'},{kind:'blood',day:'2026-10-12',clinic:'Айболит',rows:[{n:'X',v:1}]}],
+        docs:[{title:'А',file:F,visits:['2023-01-01','2025-04-20'],labs:[{kind:'blood',day:'2023-01-01'}]},{title:'Б',file:F,visits:['2023-01-01']},{title:'В',visits:[]}]})}"""
+    got = "[DB.p_docs.filter(d=>'АБВ'.includes(d.title)).map(d=>d.title+d.visit_ids.length).join(),DB.p_labs.length,DB.p_labs.filter(l=>l.day==='2023-01-01').map(l=>l.doc_ids.length).join(),['Повторный осмотр','Чихает','Новый'].map(r=>DB.p_visits.filter(v=>v.reason===r).map(v=>v.doctor).join('+')).join()]"
+    png = base64.b64encode(PNG).decode()
+    a.js(imp, [png, True])
+    a.eq(base(a, got), ["А2", 5, "1", "Врач,Сидорчук С. С.,Врач"], "После сбоя: успевшее на месте")
+    expect(a.p.locator(".toast"), "Сказано, сколько загружено").to_contain_text("загружено 1 из 2")
+    a.bad.clear()  # отказ — нарочно
+    a.js(imp, [png, False])
+    a.eq(base(a, got), ["А2,Б1", 5, "1", "Врач,Сидорчук С. С.,Врач"], "Повтор: догрузилось, не задвоилось")
+    a.js(imp, [png, False])
+    a.eq(base(a, got), ["А2,Б1", 5, "1", "Врач,Сидорчук С. С.,Врач"], "Третий раз — ничего нового")
+
+
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC")
 CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.html?test"), ("Со связью: отметки, вес, корм", c2, 1200, 900, "/test"),
           ("Без связи: новые записи, телефон", c3, 375, 812, "/test"), ("Без связи: новые записи, ПК", c3, 1200, 900, "/test"),
           ("Без связи: дозы и схема", c4, 375, 812, "/test"), ("Без связи: новый курс и доза", c5, 375, 812, "/test"),
           ("Без связи: ответ потерялся", c6, 1200, 900, "/test"), ("Без связи: спор устройств", c7, 1200, 900, "/test"),
-          ("Без связи: первый раз и честные отказы", c8, 375, 812, "/test")]
+          ("Без связи: первый раз и честные отказы", c8, 375, 812, "/test"),
+          ("Здоровье: поиск, прививки, анализы, история — телефон", c9, 375, 812, "/test"), ("Здоровье: то же, ПК", c9, 1200, 900, "/test"),
+          ("Документы", c10, 375, 812, "/test"), ("Документы и анализы без связи", c11, 1200, 900, "/test"),
+          ("Старая база и загрузка из файла", c12, 1200, 900, "/test")]
 
 
 # ---------------- запуск ----------------
