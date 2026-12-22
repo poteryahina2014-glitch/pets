@@ -138,7 +138,7 @@ def reopen(a, off=True, login=False):
     a.js("([off,login])=>{localStorage.setItem('sb-mock-auth-token',JSON.stringify({user:{id:'u',user_metadata:{pets:{cat:'Тимофей'}}}}));NET.off=off;NET.login=login;mockKeep()}", [off, login])
     a.p.wait_for_timeout(400)
     a.p.reload()
-    expect(a.p.locator("#main .row, #main .card").first, "Не открылось").to_be_visible()
+    expect(a.p.locator("#main .row, #main .card, #main .vrow, #main .prow").first, "Не открылось").to_be_visible()
 
 
 def weigh(a, kg):
@@ -204,9 +204,10 @@ def c3(a):
     r = a.js("()=>{const c=document.querySelector('#net-chip').getBoundingClientRect();return c.left>=0&&c.right<=innerWidth&&c.bottom<=innerHeight}")
     a.eq(r, True, "Пометка в экране")
     a.step("вес, заметка, корм, приём без связи")
-    weigh(a, "4,7")
-    a.eq(scr(a, "S.weights.filter(w=>w.kg===4.7).length"), 1, "Вес на экране")
-    expect(a.p.locator("#main .big"), "Последний вес").to_have_text("4,7 кг")
+    n = scr(a, "S.weights.length")
+    weigh(a, "4,72")
+    a.eq(lambda: scr(a, "[S.weights.length,S.weights.filter(w=>w.kg===4.72).length]"), [n + 1, 1], "Вес на экране")
+    expect(a.p.locator("#main .big"), "Последний вес").to_have_text("4,72 кг")
     tab(a, "profile")
     a.click("[data-act=newnote]")
     a.p.locator("#nt").fill("Без света")
@@ -224,17 +225,17 @@ def c3(a):
     a.p.locator("#vn").fill(day(60))
     a.click("#vsave")
     a.eq(lambda: scr(a, "S.tasks.filter(t=>t.title.includes('Осмотр ушей')).map(t=>t.due_date).sort()"), [day(30), day(60)], "Задачи приёма на экране сразу")
-    a.eq(base(a, "[DB.p_weights.some(w=>w.kg===4.7),DB.p_notes.some(w=>w.title==='Без света'),DB.p_visits.some(w=>w.reason==='Осмотр ушей')]"), [False] * 3, "В базе до связи")
+    a.eq(base(a, "[DB.p_weights.some(w=>w.kg===4.72),DB.p_notes.some(w=>w.title==='Без света'),DB.p_visits.some(w=>w.reason==='Осмотр ушей')]"), [False] * 3, "В базе до связи")
     expect(a.p.locator("#net-chip"), "Нет счёта неотправленного").to_contain_text("отправлю позже: 6")
     a.step("закрыть и открыть без связи, вход истёк")
     reopen(a)
     a.eq(a.p.locator("#email").count(), 0, "Выкинуло на экран входа")
-    a.eq(scr(a, "[S.weights.filter(w=>w.kg===4.7).length,S.notes.filter(w=>w.title==='Без света').length,S.visits.filter(w=>w.reason==='Осмотр ушей').length]"), [1, 1, 1], "Записи пережили закрытие")
+    a.eq(scr(a, "[S.weights.filter(w=>w.kg===4.72).length,S.notes.filter(w=>w.title==='Без света').length,S.visits.filter(w=>w.reason==='Осмотр ушей').length]"), [1, 1, 1], "Записи пережили закрытие")
     tab(a, "food")
     expect(a.p.locator("#main .pic img"), "Картинка видна без связи").to_have_count(1)
     a.step("правка и удаление ещё не отправленного")
     tab(a, "weight")
-    a.click(a.p.locator("#main .row", has_text="4,7 кг").first)
+    a.click(a.p.locator("#main .row", has_text="4,72 кг").first)
     a.p.locator("#wk").fill("4,75")
     a.click("#wsave")
     tab(a, "profile")
@@ -245,7 +246,7 @@ def c3(a):
     a.step("связь вернулась")
     net(a, False)
     sent(a)
-    a.eq(base(a, "[DB.p_weights.filter(w=>w.kg===4.75).length,DB.p_weights.filter(w=>w.kg===4.7).length,DB.p_notes.filter(w=>w.title==='Без света').length,DB.p_visits.filter(w=>w.reason==='Осмотр ушей').length,DB.tasks.filter(t=>t.title.includes('Осмотр ушей')).length,DB.p_pics.length,DB.p_periods.filter(p=>p.type==='litter'&&!p.end_on).length]"),
+    a.eq(base(a, "[DB.p_weights.filter(w=>w.kg===4.75).length,DB.p_weights.filter(w=>w.kg===4.72).length,DB.p_notes.filter(w=>w.title==='Без света').length,DB.p_visits.filter(w=>w.reason==='Осмотр ушей').length,DB.tasks.filter(t=>t.title.includes('Осмотр ушей')).length,DB.p_pics.length,DB.p_periods.filter(p=>p.type==='litter'&&!p.end_on).length]"),
          [1, 0, 0, 1, 2, 1, 1], "В базе после связи")
 
 

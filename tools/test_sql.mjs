@@ -1,24 +1,13 @@
 // Автотест базы Питомцев: сроки и задачи, которые считают триггеры (лекарства, схемы, день рождения, «Записаться»).
 // Запуск: node tools/test_sql.mjs (из папки проекта; PGlite — в tools/node_modules, `npm i` в tools).
-// Настоящую базу не трогает: Postgres в памяти, SQL из supabase/ по порядку, заглушки Supabase (auth, роли, tasks).
-import { PGlite } from '@electric-sql/pglite';
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+// Настоящую базу не трогает: Postgres в памяти, вся общая база из журнала «1. Общее\База\Запущено.txt».
+import { buildSchema, readJournal } from '../../1. Общее/База/local.mjs';
 
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'supabase');
-const sqlFile = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
-const db = new PGlite();
-await db.exec(`create schema auth; create table auth.users(id uuid primary key, email text);
-insert into auth.users values ('00000000-0000-0000-0000-0000000000aa', 'a@a');
-create function auth.uid() returns uuid language sql stable as $$ select '00000000-0000-0000-0000-0000000000aa'::uuid $$;
-create role authenticated; create role anon; create publication supabase_realtime;
-create table sections(id uuid primary key default gen_random_uuid(), user_id uuid, name text, space text, position int, paused bool default false);
-create table tasks(id uuid primary key default gen_random_uuid(), user_id uuid default auth.uid(), title text, notes text, kind text default 'task',
-  due_date date, done_on date, pet text, section_id uuid references sections, remind_days int, remind_at time, reminded_on date, early_on date,
-  repeat_every int, repeat_unit text, repeat_from text, repeat_until date);
-insert into sections(user_id, name, space, position) values ('00000000-0000-0000-0000-0000000000aa', 'Питомцы', 'personal', 1);`);
-for (const f of ['001_pets.sql', '002_bday_fix.sql', '003_use.sql', '004_visit_rename.sql', ...(process.env.BEZ5 ? [] : ['005_no_resurrect.sql'])]) await db.exec(sqlFile(f));
+// вся общая база по журналу «Запущено.txt» + 006; BEZ5=1 / BEZ6=1 — без этих файлов (проверки должны краснеть / остаться зелёными)
+const six = 'Питомцы\\supabase\\006_offline.sql', U = '00000000-0000-0000-0000-0000000000aa';
+const db = await buildSchema([...readJournal().filter(f => f !== six && !(process.env.BEZ5 && f.endsWith('005_no_resurrect.sql'))), ...(process.env.BEZ6 ? [] : [six])]);
+await db.exec(`insert into auth.users(id, email) values ('${U}', 'a@a'); select set_config('request.jwt.claims', '{"sub":"${U}"}', false); set role authenticated;
+insert into sections(name, space, position) values ('Питомцы', 'personal', 1);`);
 
 const q = async (s, p) => (await db.query(s, p)).rows;
 const one = async (s, p) => (await q(s, p))[0];
