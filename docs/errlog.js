@@ -137,7 +137,7 @@
   const TITLES = { js: 'Сбой в программе', db: 'База отказала', auth: 'Вход: ошибка', fn: 'Сервер отказал', file: 'Не загрузился файл', net: 'Нет связи', netw: 'Нет связи, не записалось' };
   const TABLES = {
     tasks: 'задачи', task_log: 'отметки', sections: 'разделы', memos: 'памятки', memo_log: 'памятки', 'rpc/memo_done': 'памятки', reads: 'чтение', read_folders: 'чтение',
-    payments: 'платежи', prefs: 'уведомления', push_subs: 'уведомления', claude_limit: 'лимит Claude', 'rpc/complete_task': 'отметка', 'rpc/miss_task': 'отметка', 'rpc/undo_last': 'отметка',
+    payments: 'платежи', buys: 'покупки', 'rpc/buy_op': 'покупки', prefs: 'уведомления', push_subs: 'уведомления', claude_limit: 'лимит Claude', 'rpc/complete_task': 'отметка', 'rpc/miss_task': 'отметка', 'rpc/undo_last': 'отметка',
     k_items: 'товары', k_groups: 'группы', k_stores: 'магазины', w_places: 'места', w_items: 'вещи', w_rules: 'правила',
     p_pets: 'профиль', p_weights: 'вес', p_periods: 'что используем', p_blocks: 'что используем', p_pics: 'картинки', p_visits: 'ветклиника', p_notes: 'заметки', p_meds: 'лекарства', p_schemes: 'схемы', p_runs: 'схемы', p_steps: 'схемы',
     t_cards: 'карточки', t_texts: 'тексты', t_lessons: 'уроки', t_log: 'оценки', t_books: 'книги', t_chapters: 'главы', t_songs: 'песни',
