@@ -233,22 +233,21 @@ const OFF_PETS = (() => {
     },
     derive,
 
-    // какие ещё строки создаст эта запись: отметка такой задачи ждёт, пока база примет запись
+    // Задачи, шаги и круги, рождённые записью, имеют общее с ней начало номера (derive): отметка такой задачи ждёт, пока база примет запись.
     also(op) {
-      if (op.kind !== 'insert') return [];
-      const c = ctx(op);
-      return op.rows.flatMap(r => ({
-        p_visits: () => (r.next_on ? [derive(r.id, 1, r.next_on), r.prep_days ? derive(r.id, 2, addDays(r.next_on, -r.prep_days)) : null] : []),
-        p_periods: () => (r.check_on ? [derive(r.id, 3, r.check_on)] : []),
-        p_meds: () => (r.times || []).map((_, i) => derive(r.id, 11 + i, firstDose(r, c.day))),
-        p_runs: () => Array.from({ length: 30 }, (_, i) => derive(derive(r.id, 100 + i), 20)),
-      }[op.table] || (() => []))()).filter(Boolean);
+      if (op.kind === 'insert') return op.rows.map(r => '#' + r.id.slice(0, 28));
+      if (op.kind === 'rpc') return ['#' + op.task.slice(0, 28)];
+      return op.table === 'tasks' ? (op.rows || []).map(r => '#' + r.id.slice(0, 28)) : [];
     },
 
     // Триггеры базы на новую (was = null) или изменённую строку. t — все таблицы, op — операция (её время — «сегодня»).
     touch(table, was, row, t, op) {
       if (!t || !op || !['tasks', 'task_log', 'p_pets', ...TABLES].every(k => t[k])) return row;
       const c = ctx(op);
+      if (was && op.kind === 'update') { // эта же правка уже учтена (снимок перечитали, пока она уходила) — второй раз не накладывать
+        if (was.updated_at && Date.parse(was.updated_at) === op.at) return was;
+        row.updated_at = c.at;
+      }
       if (was) t[table][t[table].indexOf(was)] = row;
       if (table === 'tasks') {
         taskRules(was, row);

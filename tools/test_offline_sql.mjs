@@ -122,7 +122,7 @@ const rnd = k => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.
 const pick = l => l[rnd(l.length)];
 const RUNS = +(process.argv[2] || 60);
 const text = v => (v instanceof Date ? isoD(v) : v);
-let diff = 0, ops = 0;
+let diff = 0, ops = 0, made = 0, lone = 0;
 for (let k = 0; k < RUNS && diff < 3; k++) {
   const user = ID(), pid = ID();
   await db.exec(`reset role; insert into auth.users(id, email) values ('${user}', '${k}'); select set_config('request.jwt.claims', '{"sub":"${user}"}', false); set role authenticated;`);
@@ -131,12 +131,16 @@ for (let k = 0; k < RUNS && diff < 3; k++) {
   T.sections = await q(`select id, name, space from sections`);
   const seen = [], log = [];
   const local = op => { // то же, что apply() в offline.js
-    if (op.kind === 'insert') for (const r of op.rows) T[op.table].push(OFF.touch(op.table, null, { ...OFF.defaults[op.table], created_at: '', ...structuredClone(r) }, T, op));
+    if (op.kind === 'insert') { for (const r of op.rows) if (!T[op.table].some(x => x.id === r.id)) T[op.table].push(OFF.touch(op.table, null, { ...OFF.defaults[op.table], created_at: '', ...structuredClone(r) }, T, op)); }
     else if (op.kind === 'update') for (const { id } of op.rows) { const i = T[op.table].findIndex(x => x.id === id); if (i >= 0) { const w = T[op.table][i]; T[op.table][i] = OFF.touch(op.table, w, { ...w, ...structuredClone(op.set) }, T, op); } }
     else if (op.kind === 'delete') OFF.drop(T, op.table, op.rows.map(r => r.id));
     else OFF.rpc(T, op, 8e15 + ops);
   };
-  const go = async op => { ops++; log.push(JSON.stringify(op).slice(0, 300)); local(op); await send(op); if (op.kind !== 'update' && op.kind !== 'delete' && rnd(3) === 0) await send(op); };
+  // каждая вторая проба — операция на устройстве дважды: offline.js после отправки накладывает её ещё раз на снимок
+  const twice = k % 2 === 1;
+  // отметка рождённой задачи должна ждать свою запись (also)
+  const born = (op, was) => { if (op.kind === 'insert') for (const x of T.tasks) if (!was.has(x.id)) { made++; if (!OFF.also({ kind: 'rpc', task: x.id }).some(i => OFF.also(op).includes(i))) lone++; } };
+  const go = async op => { ops++; log.push(JSON.stringify(op).slice(0, 300)); const was = new Set(T.tasks.map(x => x.id)); local(op); born(op, was); if (twice) local(op); await send(op); if (op.kind !== 'update' && op.kind !== 'delete' && rnd(3) === 0) await send(op); };
   await go({ kind: 'insert', table: 'p_pets', rows: [{ id: pid, kind: 'cat', name: 'Кот' }], at: AGO(6) });
   let day = -5;
   const compare = async () => {
@@ -181,5 +185,6 @@ for (let k = 0; k < RUNS && diff < 3; k++) {
   }
 }
 t(`Сверка: ${RUNS} прогонов, ${ops} правок — база и устройство считают одинаково`, diff === 0, diff);
+t(`Отметка ждёт свою запись: ${made} задач, рождённых записями`, made > 0 && lone === 0, [made, lone]);
 console.log(`\nПроверок ${n}, ${bad ? 'ПЛОХО ' + bad : 'все прошли'}.`);
 process.exit(bad ? 1 : 0);
