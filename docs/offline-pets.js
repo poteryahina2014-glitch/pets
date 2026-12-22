@@ -1,0 +1,308 @@
+// Работа без интернета: что особенного у Питомцев. Общий механизм — offline.js (общий файл, здесь не менять).
+// uid, say и reload добавляет app.js.
+//
+// Задачи по приёмам, корму, лекарствам и схемам создаёт база (триггеры supabase/001–006). Без связи то же самое считается здесь,
+// с теми же номерами задач (derive = p_derive из 006): отметка дозы, поставленная без связи, потом попадает в ту же задачу.
+// Меняешь триггер — поменяй и тут. Совпадают ли — проверяет tools/test_offline_sql.mjs (настоящий SQL против этого файла).
+const OFF_PETS = (() => {
+  // ---------- даты: строки 'ГГГГ-ММ-ДД' ----------
+  const pad = n => String(n).padStart(2, '0');
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+  const between = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
+  const addMonths = (s, n) => { const d = parse(s), t = new Date(d.getFullYear(), d.getMonth() + n, 1); t.setDate(Math.min(d.getDate(), new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate())); return iso(t); };
+  const isodow = s => (parse(s).getDay() + 6) % 7 + 1;
+  const weekStart = s => addDays(s, 1 - isodow(s));
+  const ddmm = s => s.slice(8) + '.' + s.slice(5, 7);
+
+  // Следующий срок — копия monthDay / nextDue / nextCycle / nextOf из «Задач» (next_of в базе)
+  const monthDay = (d, m) => { const [y, mo] = d.split('-').map(Number); return d.slice(0, 8) + pad(Math.min(m, new Date(y, mo, 0).getDate())); };
+  function nextDue(from, every, unit, weekdays, mday) {
+    every = every || 1;
+    if (unit === 'week' && weekdays && weekdays.length) {
+      const w0 = weekStart(from);
+      let d = addDays(from, 1);
+      for (let i = 0; i < 400; i++) {
+        if (weekdays.includes(isodow(d)) && (between(w0, weekStart(d)) / 7) % every === 0) return d;
+        d = addDays(d, 1);
+      }
+    }
+    if (unit === 'day') return addDays(from, every);
+    if (unit === 'week') return addDays(from, 7 * every);
+    const r = addMonths(from, unit === 'month' ? every : 12 * every);
+    return mday ? monthDay(r, mday) : r;
+  }
+  function nextCycle(from, on, off, anchor) {
+    const len = on + off;
+    let d = addDays(from, 1);
+    for (let i = 0; i < len && ((between(anchor, d) % len) + len) % len >= on; i++) d = addDays(d, 1);
+    return d;
+  }
+  const nextOf = (t, d) => (t.repeat_unit === 'cycle' ? nextCycle(d, t.repeat_every || 1, t.repeat_off || 1, t.repeat_anchor || d)
+    : nextDue(d, t.repeat_every, t.repeat_unit, t.repeat_weekdays, t.repeat_monthday || (t.due_date ? +t.due_date.slice(8) : null)));
+
+  // ---------- номера: p_derive и p_tid из 006 ----------
+  const derive = (rec, slot, on = null, n = 0) => rec.slice(0, 28)
+    + ((parseInt(rec.slice(28), 16) + slot * 1e6 + (on ? between('2000-01-01', on) : 0) + n * 2e8) % 4294967296).toString(16).padStart(8, '0');
+  function tid(t, rec, slot, on) {
+    for (let n = 0; n < 10; n++) { const id = derive(rec, slot, on, n); if (!t.tasks.some(x => x.id === id)) return id; }
+    return crypto.randomUUID();
+  }
+
+  // ---------- задачи ----------
+  const nul = v => (v === undefined || v === '' ? null : v);
+  const find = (rows, id) => (id ? rows.find(x => x.id === id) : undefined);
+  const kind = (t, pet) => (find(t.p_pets, pet) || {}).kind || null;
+  const section = t => { const s = (t.sections || []).find(s => /^питомц/i.test(s.name) && (s.space || 'personal') === 'personal'); return s ? s.id : null; };
+  // триггеры tasks: task_monthday и task_until
+  function taskRules(was, x) {
+    if (['month', 'year'].includes(x.repeat_unit) && x.due_date) {
+      if (!x.repeat_monthday || x.due_date !== monthDay(x.due_date, x.repeat_monthday)) x.repeat_monthday = +x.due_date.slice(8);
+    } else x.repeat_monthday = null;
+    if (was && x.repeat_unit && x.repeat_until && !x.done_on && x.due_date && x.due_date > x.repeat_until) {
+      const last = was.due_date || x.repeat_until;
+      x.done_on = last < x.repeat_until ? last : x.repeat_until;
+      x.due_date = last;
+    }
+    return x;
+  }
+  const setTask = (x, set) => { const was = { ...x }; Object.assign(x, set); return taskRules(was, x); };
+  function newTask(t, c, row) {
+    const x = taskRules(null, { kind: 'task', position: 0, repeat_from: 'due', space: 'personal', notes: null, done_on: null, repeat_unit: null, repeat_every: null, repeat_until: null,
+      remind_at: null, remind_days: null, section_id: section(t), created_at: c.at, updated_at: null, ...row });
+    t.tasks.push(x);
+    return x.id;
+  }
+  function putTask(t, c, id, pet, title, notes, due, remind) { // p_put_task
+    const x = find(t.tasks, id);
+    if (!x) return newTask(t, c, { id, title, notes, due_date: due, pet, remind_days: remind || null });
+    setTask(x, { title, notes, pet, remind_days: remind || null, done_on: x.due_date !== due ? null : x.done_on, due_date: due });
+    return id;
+  }
+  // задачи удалены: «Следом» и отметки уходят с ними, ссылки на них пустеют
+  function killTasks(t, ids) {
+    const gone = new Set(ids.filter(Boolean));
+    if (!gone.size) return;
+    for (let n = -1; n !== gone.size;) { n = gone.size; for (const x of t.tasks) if (gone.has(x.wake_after)) gone.add(x.id); }
+    t.tasks = t.tasks.filter(x => !gone.has(x.id));
+    t.task_log = t.task_log.filter(l => !gone.has(l.task_id));
+    for (const [k, col] of [['p_visits', 'task_id'], ['p_visits', 'prep_task'], ['p_periods', 'task_id'], ['p_steps', 'task_id'], ['p_runs', 'prep_task'], ['p_pets', 'bday_task']])
+      for (const r of t[k]) if (gone.has(r[col])) r[col] = null;
+  }
+  const dropTask = (t, id) => { const x = find(t.tasks, id); if (x && !x.done_on) killTasks(t, [id]); }; // p_drop_task: только несделанную
+
+  // ---------- приём, корм, лекарство ----------
+  function visit(t, c, was, r) { // p_visit_prep, p_visit_task, p_prep_gone, p_unlinked
+    const same = k => was && nul(was[k]) === nul(r[k]), why = nul(r.next_why) || nul(r.reason) || 'приём';
+    const day = same('next_on') && same('prep_days'), next = nul(r.next_on);
+    if (!(day && same('next_why') && same('reason') && same('clinic'))) {
+      const on = next && r.prep_days ? addDays(next, -r.prep_days) : null;
+      if (!on || on < c.day) r.prep_task = r.prep_on = null;
+      else {
+        const title = `Записаться: ${why} (к ${ddmm(next)})`, x = find(t.tasks, r.prep_task);
+        if (x) {
+          if (!x.done_on) setTask(x, { title, notes: nul(r.clinic), due_date: x.due_date === nul(was && was.prep_on) ? on : x.due_date });
+          r.prep_on = on;
+        } else if (!day) { r.prep_task = putTask(t, c, tid(t, r.id, 2, on), kind(t, r.pet_id), title, nul(r.clinic), on, 0); r.prep_on = on; }
+      }
+    }
+    const title = 'Ветклиника: ' + why, x = find(t.tasks, r.task_id);
+    if (!next) r.task_id = null;
+    else if (same('next_on')) { if (x) setTask(x, { title, notes: nul(r.clinic), pet: kind(t, r.pet_id) }); } else r.task_id = putTask(t, c, r.task_id || tid(t, r.id, 1, next), kind(t, r.pet_id), title, nul(r.clinic), next, 7);
+    if (was) for (const k of ['prep_task', 'task_id']) if (was[k] && was[k] !== r[k]) dropTask(t, was[k]);
+  }
+  function period(t, c, was, r) { // p_period_task
+    if (!r.check_on || r.end_on) r.task_id = null;
+    else {
+      const what = { food: 'Корм', litter: 'Наполнитель' }[r.type] || '';
+      const title = `${what} «${r.name}»: ${r.type === 'food' ? 'спросить врача, продолжать ли' : 'проверить'}`.trim();
+      const notes = [r.reason, r.note].filter(x => x != null).join('\n') || null, x = find(t.tasks, r.task_id);
+      if (was && was.check_on === r.check_on && !was.end_on) { if (x) setTask(x, { title, notes, pet: kind(t, r.pet_id) }); } else r.task_id = putTask(t, c, r.task_id || tid(t, r.id, 3, r.check_on), kind(t, r.pet_id), title, notes, r.check_on, 7);
+    }
+    if (was && was.task_id && was.task_id !== r.task_id) dropTask(t, was.task_id);
+  }
+  const firstDose = (r, day) => (r.start_on >= day ? r.start_on : addDays(r.start_on, Math.ceil(between(r.start_on, day) / r.every_days) * r.every_days));
+  function med(t, c, was, r) { // p_med_tasks
+    const times = r.times || [], old = (was && was.task_ids) || [], ids = [], first = firstDose(r, c.day);
+    const until = r.stopped_on && r.stopped_on < r.end_on ? r.stopped_on : r.end_on, amt = String(Math.round(r.amount * 1000) / 1000).replace('.', ',');
+    const same = was && ['start_on', 'end_on', 'every_days', 'stopped_on'].every(k => nul(was[k]) === nul(r[k])) && String(was.times) === String(times);
+    times.forEach((time, i) => {
+      const title = `💊 ${r.name} — ${amt} ${r.unit}${times.length > 1 ? ` (${time})` : ''}`, at = time.length === 5 ? time + ':00' : time;
+      let id = old[i] || null;
+      const x = find(t.tasks, id);
+      if (x) {
+        const before = { ...x };
+        setTask(x, { title, pet: kind(t, r.pet_id), remind_at: at, repeat_every: r.every_days, repeat_until: until,
+          due_date: !x.done_on && (was.start_on !== r.start_on || was.every_days !== r.every_days) ? first : x.due_date });
+        if (before.done_on && until > before.done_on) setTask(x, { done_on: null, due_date: addDays(before.done_on, r.every_days) });
+      } else if (!(id && same)) {
+        id = first <= until ? newTask(t, c, { id: tid(t, r.id, 11 + i, first), title, kind: 'habit', due_date: first, repeat_every: r.every_days, repeat_unit: 'day', repeat_until: until,
+          remind_at: at, pet: kind(t, r.pet_id) }) : null;
+      }
+      if (id) ids.push(id);
+    });
+    killTasks(t, old.filter(id => !ids.includes(id)));
+    r.task_ids = ids;
+  }
+
+  // ---------- схемы ----------
+  const stepsOf = (t, r) => t.p_steps.filter(s => s.run_id === r.id).sort((a, b) => a.idx - b.idx);
+  function recalc(t, c, r) { // p_run_recalc
+    let base = r.start_on, all = true, last = null, total = 0, moved = false;
+    const st = stepsOf(t, r);
+    st.forEach((s, i) => {
+      let due = addDays(base, s.gap || 0), done = nul(s.done_on);
+      if (i) total += s.gap || 0;
+      const x = find(t.tasks, s.task_id);
+      if (x) {
+        done = nul(x.done_on);
+        if (done && x.due_date) due = x.due_date;
+        if (!done && x.due_date !== due) { if (s.due_on && x.due_date && x.due_date !== s.due_on) due = x.due_date; else setTask(x, { due_date: due }); }
+      }
+      if (s.due_on !== due || nul(s.done_on) !== done) moved = true;
+      s.due_on = due; s.done_on = done;
+      if (done) last = done; else all = false;
+      base = done || due;
+    });
+    if (!last) all = false;
+    if (moved) prep(t, c, r, false);
+    const sc = find(t.p_schemes, r.scheme_id);
+    if (all && sc && sc.repeat_months) {
+      if (!t.p_runs.some(n => n.prev_run === r.id)) {
+        let id = derive(r.id, 40);
+        if (find(t.p_runs, id)) id = crypto.randomUUID();
+        const n = { id, pet_id: r.pet_id, scheme_id: r.scheme_id, name: r.name, start_on: addDays(addMonths(last, sc.repeat_months), -total), prev_run: r.id, prep_task: null, prep_on: null, created_at: c.at };
+        t.p_runs.push(n);
+        init(t, c, n);
+      }
+    } else if (!all) dropRuns(t, t.p_runs.filter(n => n.prev_run === r.id && !t.p_steps.some(s => s.run_id === n.id && s.done_on)).map(n => n.id));
+  }
+  function init(t, c, r) { // p_run_init, p_run_prep_new
+    const sc = find(t.p_schemes, r.scheme_id), days = sc && sc.remind_days != null ? sc.remind_days : 7;
+    for (const [i, s] of ((sc && sc.steps) || []).entries()) {
+      const id = derive(r.id, 100 + i), title = s.t ?? 'Шаг';
+      t.p_steps.push({ id, run_id: r.id, idx: i, title, gap: Math.max(+s.gap || 0, 0), due_on: null, done_on: null,
+        task_id: putTask(t, c, tid(t, id, 20, null), kind(t, r.pet_id), title, r.name, r.start_on, days) });
+    }
+    recalc(t, c, r);
+    prep(t, c, r, true);
+  }
+  function prep(t, c, r, fresh) { // p_run_prep
+    const st = stepsOf(t, r), last = st[st.length - 1], sc = find(t.p_schemes, r.scheme_id);
+    if (!last) return;
+    if (last.done_on) { const id = r.prep_task; if (id) { r.prep_task = r.prep_on = null; dropTask(t, id); } return; }
+    const on = sc && sc.prep_days ? addDays(last.due_on, -sc.prep_days) : null;
+    if (!on || on < c.day) return;
+    const title = `Записаться: ${r.name} (${last.title.toLowerCase()} ${ddmm(last.due_on)})`, x = find(t.tasks, r.prep_task);
+    if (x) {
+      if (x.done_on || r.prep_on === on) return;
+      setTask(x, { title, due_date: x.due_date === nul(r.prep_on) ? on : x.due_date });
+      r.prep_on = on;
+    } else if (fresh && !st.some(s => s.done_on)) { r.prep_task = putTask(t, c, tid(t, r.id, 30, on), kind(t, r.pet_id), title, r.name, on, 0); r.prep_on = on; }
+  }
+  function dropRuns(t, ids) {
+    for (const id of ids) {
+      const r = find(t.p_runs, id);
+      if (!r) continue;
+      const st = stepsOf(t, r);
+      t.p_runs = t.p_runs.filter(x => x !== r);
+      t.p_steps = t.p_steps.filter(s => s.run_id !== id);
+      for (const x of t.p_runs) if (x.prev_run === id) x.prev_run = null;
+      for (const s of st) dropTask(t, s.task_id);
+      dropTask(t, r.prep_task);
+    }
+  }
+  const stepRun = (t, task) => { const s = t.p_steps.find(s => s.task_id === task); return s && find(t.p_runs, s.run_id); };
+
+  const ctx = op => ({ day: iso(new Date(op.at)), at: new Date(op.at).toISOString() });
+  const has = (op, ...cols) => op.kind !== 'update' || cols.some(k => k in op.set);
+  const write = ['insert', 'update', 'delete'];
+  const TABLES = ['p_weights', 'p_periods', 'p_visits', 'p_notes', 'p_meds', 'p_schemes', 'p_runs', 'p_steps', 'p_blocks'];
+  return {
+    store: 'pets-offline', url: CONFIG.url, key: CONFIG.key,         // хранилище своё: все приложения на одном адресе
+    tables: ['p_pets', ...TABLES, 'tasks', 'task_log', 'sections'],  // на них накладывается очередь (sections только читаем)
+    queue: { ...Object.fromEntries(TABLES.map(k => [k, write])), p_pets: ['insert', 'update'], p_pics: ['insert', 'delete'], tasks: write }, // удалить питомца со всей историей — только со связью
+    byId: ['p_pets', ...TABLES, 'p_pics', 'tasks'],
+    links: ['pet_id', 'block_id', 'pic_id', 'scheme_id', 'run_id'],
+    marks: { complete_task: 'complete', undo_last: 'undo' },
+    defaults: {
+      p_pets: { ord: 0, show_proc: false }, p_periods: { type: 'food' }, p_visits: { prep_days: 30 }, p_notes: { pinned: false },
+      p_meds: { unit: 'табл.', amount: 1, every_days: 1 }, p_schemes: { steps: [], remind_days: 7, prep_days: 30, ord: 0 }, p_blocks: { icon: '📦', ord: 0 },
+      tasks: { kind: 'task', position: 0, repeat_from: 'due', space: 'personal' },
+    },
+    derive,
+
+    // какие ещё строки создаст эта запись: отметка такой задачи ждёт, пока база примет запись
+    also(op) {
+      if (op.kind !== 'insert') return [];
+      const c = ctx(op);
+      return op.rows.flatMap(r => ({
+        p_visits: () => (r.next_on ? [derive(r.id, 1, r.next_on), r.prep_days ? derive(r.id, 2, addDays(r.next_on, -r.prep_days)) : null] : []),
+        p_periods: () => (r.check_on ? [derive(r.id, 3, r.check_on)] : []),
+        p_meds: () => (r.times || []).map((_, i) => derive(r.id, 11 + i, firstDose(r, c.day))),
+        p_runs: () => Array.from({ length: 30 }, (_, i) => derive(derive(r.id, 100 + i), 20)),
+      }[op.table] || (() => []))()).filter(Boolean);
+    },
+
+    // Триггеры базы на новую (was = null) или изменённую строку. t — все таблицы, op — операция (её время — «сегодня»).
+    touch(table, was, row, t, op) {
+      if (!t || !op || !['tasks', 'task_log', 'p_pets', ...TABLES].every(k => t[k])) return row;
+      const c = ctx(op);
+      if (was) t[table][t[table].indexOf(was)] = row;
+      if (table === 'tasks') {
+        taskRules(was, row);
+        const r = was && has(op, 'done_on', 'due_date') && stepRun(t, row.id);
+        if (r) recalc(t, c, r);
+      } else if (table === 'p_visits') visit(t, c, was, row);
+      else if (table === 'p_periods') period(t, c, was, row);
+      else if (table === 'p_meds') { if (has(op, 'name', 'unit', 'amount', 'times', 'every_days', 'start_on', 'end_on', 'stopped_on', 'pet_id')) med(t, c, was, row); } else if (table === 'p_runs') {
+        if (!was) init(t, c, row);
+        else if (has(op, 'start_on')) { recalc(t, c, row); prep(t, c, row, true); }
+      } else if (table === 'p_steps' && was && has(op, 'done_on', 'gap')) { const r = find(t.p_runs, row.run_id); if (r) recalc(t, c, r); }
+      return row;
+    },
+    // Удаление: что уходит вместе с записью
+    drop(t, table, ids) {
+      const gone = t[table].filter(r => ids.includes(r.id));
+      if (table === 'tasks') return killTasks(t, ids);
+      if (table === 'p_runs') return dropRuns(t, ids);
+      t[table] = t[table].filter(r => !ids.includes(r.id));
+      if (table === 'p_meds') for (const r of gone) killTasks(t, r.task_ids || []);
+      if (table === 'p_visits' || table === 'p_periods') for (const r of gone) { dropTask(t, r.task_id); dropTask(t, r.prep_task); }
+      if (table === 'p_schemes') for (const r of t.p_runs) if (ids.includes(r.scheme_id)) r.scheme_id = null;
+    },
+
+    // отметка: чья, за какой день, какой срок был на экране; у «Снять» — какую именно отметку (как в «Задачах», offline-tasks.js)
+    mark(fn, args, t, name) {
+      const task = args.p_task, row = t.tasks.find(x => x.id === task), op = { task, day: args.p_done_on || null, due: row ? row.due_date ?? null : null };
+      if (name === 'undo') {
+        const l = t.task_log.filter(x => x.task_id === task).sort((a, b) => b.id - a.id)[0];
+        if (l) { if (l._op) op.ref = l._op; else op.log = l.id; }
+      }
+      return op;
+    },
+    call: o => ['offline_op', { p_op: o.id, p_kind: o.name, p_task: o.task, p_day: o.day, p_due: o.due, p_at: new Date(o.at).toISOString(), p_ref: o.ref || null, p_log: o.log || null }],
+    // complete_task и undo_last
+    rpc(t, op, logId) {
+      const x = find(t.tasks, op.task), c = ctx(op);
+      if (!x) return;
+      const set = s => { setTask(x, s); const r = stepRun(t, x.id); if (r) recalc(t, c, r); };
+      if (op.name === 'undo') {
+        const l = t.task_log.filter(l => l.task_id === op.task).sort((a, b) => b.id - a.id)[0];
+        if (!l || (op.ref && l._op !== op.ref) || (op.log && l.id !== op.log)) return;
+        t.task_log = t.task_log.filter(k => k !== l);
+        return set({ due_date: nul(l.prev_due), done_on: null });
+      }
+      if (x.done_on || t.task_log.some(l => l._op === op.id)) return;
+      if (op.due && x.due_date !== op.due && t.task_log.some(l => l.task_id === op.task && l.day === op.due && l.status === 'done')) return;
+      t.task_log.push({ id: logId, task_id: op.task, day: x.due_date || op.day, status: 'done', done_on: op.day, prev_due: nul(x.due_date), part: null, created_at: c.at, _op: op.id });
+      if (x.kind === 'occasion' || x.wake_after) set({ due_date: null, plan_date: null });
+      else if (!x.repeat_unit) set({ done_on: op.day });
+      else {
+        const due = x.due_date || op.day, days = x.repeat_unit === 'week' && (x.repeat_weekdays || []).length;
+        set({ due_date: nextOf(x, x.repeat_from === 'done' ? (days && due > op.day ? due : op.day) : due) });
+      }
+    },
+  };
+})();
