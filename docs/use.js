@@ -10,16 +10,23 @@ const groupName=x=>BASE[x.type]?BASE[x.type]:(b=>b?{name:b.name,icon:esc(b.icon|
 
 /* ---------- картинки: грузятся один раз, по надобности ---------- */
 const pics=new Map();let picBusy=false;
+// и остаются на устройстве (IndexedDB pets-pics) — видны без интернета
+let store=null;
+const box=(mode,fn)=>(store||(store=new Promise((ok,no)=>{const r=indexedDB.open("pets-pics",1);r.onupgradeneeded=()=>r.result.createObjectStore("pics");r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})))
+  .then(db=>new Promise((ok,no)=>{const x=db.transaction("pics",mode),q=fn(x.objectStore("pics"));x.oncomplete=()=>ok(q&&q.result);x.onabort=x.onerror=()=>no(x.error)})).catch(()=>undefined);
+const keep=(id,data)=>box("readwrite",s=>s.put(data,id));
 async function loadPics(){
   const need=[...new Set(mine(c.S().periods).map(x=>x.pic_id).filter(id=>id&&!pics.has(id)))];
   if(!need.length||picBusy)return;
   picBusy=true;
   try{
-    for(let i=0;i<need.length;i+=20){
-      const part=need.slice(i,i+20),r=await sb.from("p_pics").select("id,data").in("id",part).order("id");
+    const rest=[];
+    for(const id of need){const d=await box("readonly",s=>s.get(id));if(d)pics.set(id,d);else rest.push(id)}
+    for(let i=0;i<rest.length;i+=20){
+      const part=rest.slice(i,i+20),r=await sb.from("p_pics").select("id,data").in("id",part).order("id");
       if(r.error)throw r.error;
-      part.forEach(id=>pics.set(id,""));
-      r.data.forEach(x=>pics.set(x.id,x.data));
+      if(!OFF.off)part.forEach(id=>pics.set(id,""));   // без связи — спросим в следующий раз
+      r.data.forEach(x=>{pics.set(x.id,x.data);keep(x.id,x.data)});
     }
     document.querySelectorAll("[data-pic]").forEach(el=>{const d=pics.get(el.dataset.pic);if(d)el.innerHTML=img(d)});
   }catch(e){console.error(e)}finally{picBusy=false}
@@ -125,7 +132,7 @@ function periodModal(x,type,blk){
       if(rw.end_on&&rw.start_on&&rw.end_on<rw.start_on)return toast("«По» раньше «С»");
       closeModal();
       save((async()=>{
-        if(picNew){const p=await ins("p_pics",{pet_id:P().id,data:picNew});pics.set(p.id,picNew);rw.pic_id=p.id}
+        if(picNew){const p=await ins("p_pics",{pet_id:P().id,data:picNew});pics.set(p.id,picNew);keep(p.id,picNew);rw.pic_id=p.id}
         else if(picOff)rw.pic_id=null;
         if(x)await upd("p_periods",x.id,rw);
         else{
@@ -164,5 +171,5 @@ async function blockId(name){
   const b=blocks().find(k=>k.name.toLowerCase()===n.toLowerCase());
   return b?b.id:(await ins("p_blocks",{name:n,icon:"📦",pet_id:P().id,ord:Math.max(0,...blocks().map(k=>k.ord||0))+1})).id;
 }
-return {render,periodModal,blockModal,blockOf,blockId};
+return {render,loadPics,periodModal,blockModal,blockOf,blockId};
 };

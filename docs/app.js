@@ -37,7 +37,9 @@ function dueBadge(d,soonDays){
 }
 
 /* ---------- база ---------- */
-const sb=supabase.createClient(CONFIG.url,CONFIG.key);
+// обёртка offline.js: без интернета отвечает из снимка на устройстве и копит правки (особенности Питомцев — offline-pets.js)
+let said=0;   // «Сохранено здесь…» не перебивать обычным «Сохранено»
+const sb=OFF.client(o=>supabase.createClient(CONFIG.url,CONFIG.key,o),Object.assign(OFF_PETS,{uid:()=>user?user.id:null,say:t=>{said=Date.now();toast(t,4000)},reload:()=>load()}));
 const TABLES=["p_pets","p_weights","p_periods","p_visits","p_notes","p_meds","p_schemes","p_runs","p_steps","p_blocks"];
 let S=null,user=null,tab=ls.get("tab","today"),petId=ls.get("pet",null),busy=0;
 const ok=r=>{if(r.error)throw r.error;return r.data};
@@ -47,40 +49,86 @@ async function all(make){
   const out=[];
   for(let i=0;;i+=PAGE){const r=await make().range(i,i+PAGE-1);if(r.error)throw r.error;out.push(...r.data);if(r.data.length<PAGE)return out}
 }
-async function load(){
-  try{
-    const from=addDays(today(),-90);
-    const [rows,tasks,sections]=await Promise.all([
-      Promise.all(TABLES.map(t=>all(()=>sb.from(t).select("*").order("id")))),
-      all(()=>sb.from("tasks").select("*").not("pet","is",null).order("id")),
-      all(()=>sb.from("sections").select("id,name,paused,space").order("id")),
-    ]);
-    // отметки — только задач питомцев (не всех задач), по 100 задач в запросе, чтобы адрес не был длинным
-    const ids=tasks.map(t=>t.id),parts=[];
-    for(let i=0;i<ids.length;i+=100)parts.push(ids.slice(i,i+100));
-    const logs=(await Promise.all(parts.map(p=>all(()=>sb.from("task_log").select("*").in("task_id",p).gte("day",from).order("id"))))).flat();
-    const d={};TABLES.forEach((t,i)=>d[t.slice(2)]=rows[i]);
-    d.tasks=tasks;d.logs=logs;d.sections=sections;
-    S=d;render();return true;
-  }catch(e){
-    console.error(e);
-    const m=String(e&&e.message||""),net=!navigator.onLine||/fetch|network|load failed/i.test(m);
-    const noDb=!net&&(e.code==="42P01"||e.code==="PGRST205"||/does not exist|schema cache/i.test(m));
-    if(S&&!noDb){toast(net?"Нет связи с базой — показано последнее загруженное":"Не удалось обновить: "+m);return}
-    main.innerHTML=noDb
-      ?`<div class="empty"><b>База ещё не готова</b>Нужно один раз запустить в Supabase → SQL Editor сначала <code>016_early.sql</code> из «Задач», потом <code>001_pets.sql</code> и <code>003_use.sql</code> отсюда.<br><small>${esc(m)}</small></div>`
-      :`<div class="empty"><b>${net?"Нет связи с базой":"Не удалось загрузить"}</b>${net?"Проверь интернет.":`<small>${esc(m)}</small>`}<br><button class="btn pri" data-act="retry">Повторить</button></div>`;
+// Показать таблицы (с сервера или из снимка на устройстве; поверх — ещё не отправленное)
+function show(t){
+  const d={};TABLES.forEach(k=>d[k.slice(2)]=t[k]);
+  d.tasks=t.tasks;d.logs=t.task_log;d.sections=t.sections;
+  S=d;render();
+}
+let shown=-1;   // OFF.made() у того, что на экране
+async function fromDevice(){
+  if(!await OFF.has("p_pets"))return false;
+  for(;;){
+    const m=OFF.made(),t=await OFF.overlay();
+    if(m!==OFF.made())continue;   // пока читали, что-то нажали — перечитать
+    if(user){shown=m;show(t)}
+    return true;
   }
+}
+// одновременно — только одна загрузка; попросили ещё раз — повторим после неё. Ответ: true — показано свежее из базы
+let running=null,again=false;
+function load(){
+  if(running){again=true;return running}
+  running=(async()=>{let r;do{again=false;r=await loadOnce()}while(again&&user);return r})().finally(()=>{running=null});
+  return running;
+}
+async function loadOnce(){
+  if(!user)return false;
+  // сразу — то, что запомнено на устройстве, вместе с только что нажатым; потом — свежее из базы
+  if(!S||shown!==OFF.made())await fromDevice().catch(e=>console.error(e));
+  await OFF.sync();
+  try{
+    for(let n=0;n<4&&user&&!OFF.off;n++){
+      const v=OFF.ver(),m=OFF.made(),t=await fetchAll();
+      if(OFF.off||!user)break;
+      OFF.put(t,v);
+      const o=await OFF.overlay(t);
+      if((v!==OFF.ver()||m!==OFF.made())&&n<3)continue;   // пока грузили, что-то нажали или отправили — это уже старое
+      if(!user)break;
+      shown=m;show(o);
+      const w=ls.get("nameWait");if(w)syncName(w.kind,w.name);
+      U().loadPics();   // картинки — тоже на устройство
+      return true;
+    }
+  }catch(e){if(!OFF.off&&!e.offline){loadBad(e);return false}}
+  if(user&&!S&&!await fromDevice().catch(()=>false))
+    main.innerHTML=`<div class="empty"><b>Нет связи</b>Первый раз нужен интернет, потом откроется и без него.<br><button class="btn pri" data-act="retry">Повторить</button></div>`;
+  return false;
+}
+async function fetchAll(){
+  const from=addDays(today(),-90),db=OFF.plain;
+  const [rows,tasks,sections]=await Promise.all([
+    Promise.all(TABLES.map(t=>all(()=>db(t).select("*").order("id")))),
+    all(()=>db("tasks").select("*").not("pet","is",null).order("id")),
+    all(()=>db("sections").select("id,name,paused,space").order("id")),
+  ]);
+  // отметки — только задач питомцев (не всех задач), по 100 задач в запросе, чтобы адрес не был длинным
+  const ids=tasks.map(t=>t.id),parts=[];
+  for(let i=0;i<ids.length;i+=100)parts.push(ids.slice(i,i+100));
+  const task_log=(await Promise.all(parts.map(p=>all(()=>db("task_log").select("*").in("task_id",p).gte("day",from).order("id"))))).flat();
+  // p_pics — только ещё не отправленные картинки, остальные — в use.js
+  return {...Object.fromEntries(TABLES.map((t,i)=>[t,rows[i]])),tasks,task_log,sections,p_pics:[]};
+}
+function loadBad(e){
+  console.error(e);
+  const m=String(e&&e.message||""),noDb=e.code==="42P01"||e.code==="PGRST205"||/does not exist|schema cache/i.test(m);
+  if(S&&!noDb)return toast("Не удалось обновить: "+m);
+  main.innerHTML=noDb
+    ?`<div class="empty"><b>База ещё не готова</b>Нужно один раз запустить в Supabase → SQL Editor сначала <code>016_early.sql</code> из «Задач», потом <code>001_pets.sql</code> и <code>003_use.sql</code> отсюда.<br><small>${esc(m)}</small></div>`
+    :`<div class="empty"><b>Не удалось загрузить</b><small>${esc(m)}</small><br><button class="btn pri" data-act="retry">Повторить</button></div>`;
 }
 // записать и перечитать всё: многое за нас меняют триггеры базы
 async function save(p,msg){
   busy++;
-  try{await p;if(msg)toast(msg)}
-  catch(e){console.error(e);toast("Не удалось сохранить"+(e&&e.message?": "+e.message:" — проверь интернет"))}
+  try{await p;if(msg&&Date.now()-said>1500)toast(msg)}
+  catch(e){if(e&&e.offline)toast(e.message,4000);else{console.error(e);toast("Не удалось сохранить"+(e&&e.message?": "+e.message:" — проверь интернет"))}}
   finally{busy--;await load()}
 }
 const wr=(q)=>q.then(ok);
-const ins=(t,row)=>wr(sb.from(t).insert(row).select().single());
+// номер новой записи придумывает устройство: повторная отправка её не удвоит
+const ins=(t,row)=>{const id=crypto.randomUUID();return wr(sb.from(t).insert({id,...row}).select().single()).then(r=>r||{...row,id})};
+// то, что без интернета не сделать: сказать честно и ничего не начинать
+function noNet(){if(OFF.off)toast("Нет связи — это можно только с интернетом",4000);return OFF.off}
 const upd=(t,id,row)=>wr(sb.from(t).update(row).eq("id",id));
 const rm=(t,id)=>wr(sb.from(t).delete().eq("id",id));
 
@@ -109,14 +157,19 @@ function renderLogin(msg="",err=false){
   $("#login").addEventListener("submit",async e=>{
     e.preventDefault();
     const {error}=await sb.auth.signInWithPassword({email:$("#email").value.trim(),password:$("#pass").value});
-    if(error)renderLogin(/invalid login/i.test(error.message)?"Неверная почта или пароль":error.message,true);
+    if(error)renderLogin(/invalid login/i.test(error.message)?"Неверная почта или пароль":/fetch|abort|network|load failed/i.test(error.message)?"Нет связи с интернетом":error.message,true);
   });
 }
-sb.auth.onAuthStateChange((ev,session)=>{
-  const was=user&&user.id;user=session?session.user:null;
+function setUser(u){
+  const was=user&&user.id;user=u||null;
   if(!user){S=null;renderLogin();return}
   $("#top").hidden=false;
-  if(was!==user.id)setTimeout(()=>{load();listen()},0);
+  if(was!==user.id){S=null;setTimeout(()=>{load();listen()},0)}
+}
+sb.auth.onAuthStateChange((ev,session)=>{
+  if(ev==="SIGNED_OUT"){OFF.signedOut();return setUser(null)}
+  // вход истёк, а связи нет: supabase отвечает «никого» — остаёмся с тем, кто вошёл на этом устройстве
+  setUser(session?session.user:OFF.savedUser());
 });
 
 /* ---------- питомец и его задачи ---------- */
@@ -191,8 +244,9 @@ async function createPet(kind,name){
 // имя питомца — то же, что в «Задачах» (user_metadata.pets)
 async function syncName(kind,name){
   const pets={...(user.user_metadata?.pets||{}),[kind]:name};
-  if(user.user_metadata?.pets?.[kind]===name)return;
+  if(user.user_metadata?.pets?.[kind]===name)return ls.set("nameWait",null);
   const {data}=await sb.auth.updateUser({data:{pets}});if(data&&data.user)user=data.user;
+  ls.set("nameWait",data&&data.user?null:{kind,name});   // без связи — допишем при следующей загрузке
 }
 
 /* ===== Сегодня ===== */
@@ -719,6 +773,7 @@ const HELP=[
   ["Процедуры и лекарства","Вкладка скрыта, пока не нужна: включается в ⚙ галочкой, данные не теряются. Идёт курс лекарства — она видна сама. Лекарство: с какого числа и на сколько дней (или по какое число включительно), сколько за раз, сколько раз в день и раз в сколько дней. Приложение само считает дни, приёмы и сколько всего нужно. Каждый приём — задача с напоминанием в своё время; после последнего дня она закончится сама. «Закончить сегодня» — если врач отменил раньше. «Дано» считается по отметкам за последние 90 дней. Там же — другие схемы процедур, они работают как схема прививки."],
   ["Вес","Записываешь вес (можно в граммах: 4520). Зелёная полоса на графике — обычная зона, пунктир — обычный вес; зона и порог скачка меняются в профиле. Красная точка — вне зоны или скачок больше порога меньше чем за полтора месяца. Первый год (от дня рождения) — рост: серые точки без предупреждений. Резкий скачок или дату в будущем приложение переспросит до записи. Если в «Задачах» есть задача «Взвесить…», она отметится сама."],
   ["Что используем","Корм, наполнитель и свои блоки («＋ Создать блок», ✎ — переименовать или удалить пустой). У записи — картинка, бренд, даты «с … по …» («по» пусто — значит сейчас), когда куплено, заметка. Перенести в другой блок — поле «Блок». Новый корм или наполнитель закрывает прежний днём раньше; в своих блоках несколько средств живут рядом. «Проверить до» — у корма, назначенного на срок: за неделю придёт задача спросить врача. Корм закончили или сменили раньше — несделанная задача сама уйдёт из «Задач», об этом предупредит строка в окне."],
+  ["Без интернета","Приложение открывается и без связи — с тем, что загрузилось в последний раз. Записывать вес, корм, лекарства, приёмы, заметки, начинать курс или круг схемы и отмечать дозы и процедуры можно как обычно: всё хранится на устройстве, внизу видно «Нет связи · отправлю позже: N». Связь вернулась — уйдёт само, по одному разу; день отметки — когда ты её поставила, а не когда она дошла. Исправила одно и то же на двух устройствах — останется более новое. Пуши от новых записей придут, когда они отправятся. Только с интернетом: загрузить из файла, удалить профиль, выйти."],
   ["Ошибки","Если что-то сломалось, программа сама записывает это на устройство: «Ошибки: N» внизу этой справки. Там время и место сбоя, отказы базы и когда не было связи. «Скопировать» — и прислать Claude. Данных питомца, почты и паролей в журнале нет. Хранится 30 последних ошибок за 30 дней, у каждого устройства свои; одинаковые складываются в одну строку «×2». Программа не открылась совсем — внизу пустого экрана появится полоска «Программа не запустилась» с той же кнопкой."],
   ["Версия","Номер версии — внизу этой справки (дата и время выкладки). Если приложение давно открыто, а на сайте вышла новая версия, вверху появится «Есть новая версия» — нажми «Обновить»."],
 ];
@@ -730,18 +785,23 @@ function openGear(){openModal(`<h2>Настройки</h2>
   <input type="file" id="impf" accept=".json,application/json" hidden>
   ${P()?`<label class="optl"><input type="checkbox" id="shp"${P().show_proc?" checked":""}> Процедуры и лекарства</label>`:""}
   <div class="mact"><button class="btn left danger" id="out">Выйти</button><button class="btn" data-close>Закрыть</button></div>`,m=>{
-  m.querySelector("#out").onclick=()=>{closeModal();sb.auth.signOut()};
+  m.querySelector("#out").onclick=async()=>{
+    if(noNet())return;
+    const n=await OFF.count();
+    if(n&&!confirm(`Не отправлено изменений: ${n}. Они останутся на этом устройстве до следующего входа. Выйти?`))return;
+    closeModal();sb.auth.signOut();
+  };
   m.querySelector("#exp").onclick=exportFile;
   const shp=m.querySelector("#shp");if(shp)shp.onchange=()=>save(upd("p_pets",P().id,{show_proc:shp.checked}),shp.checked?"Вкладка в «Здоровье» включена":procShown()?"Вкладка скроется, когда закончится курс":"Вкладка скрыта");
   const f=m.querySelector("#impf");
-  m.querySelector("#imp").onclick=()=>{if(!P())return toast("Сначала создай профиль");f.click()};
+  m.querySelector("#imp").onclick=()=>{if(noNet())return;if(!P())return toast("Сначала создай профиль");f.click()};
   f.onchange=async()=>{const file=f.files[0];if(!file)return;
     try{const d=JSON.parse(await file.text());closeModal();await importData(d)}catch(e){toast("Не удалось прочитать файл: "+e.message)}};
 })}
 /* загрузка из файла: {weights:[{day,kg,note}], visits:[{day,clinic,reason,done,prescribed,note,vax_complex,vax_rabies,was}], periods:[{type,block,name,brand,…}], notes:[{title,body}]}
    Уже загруженный приём обновляется, только если поле сейчас такое же, как в was (Юля его не меняла); прививки — только в пустые поля. */
 async function importData(d){
-  if(!await load())return;   // сверяем со свежим: на экране могло быть старое (правила с телефона)
+  if(!await load()){noNet();return}   // сверяем со свежим: на экране могло быть старое (правила с телефона)
   const p=P(),key=(...a)=>a.map(x=>String(x??"").trim().toLowerCase()).join("|"),same=(a,b)=>String(a??"").replace(/\r/g,"").trim()===String(b??"").replace(/\r/g,"").trim();
   const have={w:new Set(mine(S.weights).map(x=>key(x.day,(+x.kg).toFixed(3)))),
     p:new Set(mine(S.periods).map(x=>key(x.type,x.name,x.start_on))),n:new Set(mine(S.notes).map(x=>key(x.title)))};
@@ -875,9 +935,11 @@ document.addEventListener("click",e=>{
 // у кнопок-значков при наведении — подсказка с названием
 document.addEventListener("mouseover",e=>{const b=e.target.closest("[aria-label]");if(b&&!b.title)b.title=b.getAttribute("aria-label")});
 
-if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(e=>console.error(e));
+if(OFF.savedUser())setUser(OFF.savedUser());   // не ждать, пока supabase полминуты пробует обновить вход без связи
+navigator.storage?.persist?.().catch(()=>{});   // просьба браузеру не чистить данные приложения
+if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="127.0.0.1"))navigator.serviceWorker.register("sw.js").catch(e=>console.error(e));
 // для автотестов заглушки (test-mock.html?test): расчёты лекарств, дат и веса
-if(window.DB)window.PETS_T={course,medDays,addDays,addMonths,daysBetween,plural,n2,num,wFlags};
+if(window.DB)window.PETS_T={S:()=>S,load,sb,course,medDays,addDays,addMonths,daysBetween,plural,n2,num,wFlags};
 })();
 
 // Версия на экране и сверка с сайтом (ревизия 22.11.2026). Номер — в version.js: каждая выкладка ставит новый

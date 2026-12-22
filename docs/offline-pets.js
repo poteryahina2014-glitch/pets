@@ -221,7 +221,7 @@ const OFF_PETS = (() => {
   const TABLES = ['p_weights', 'p_periods', 'p_visits', 'p_notes', 'p_meds', 'p_schemes', 'p_runs', 'p_steps', 'p_blocks'];
   return {
     store: 'pets-offline', url: CONFIG.url, key: CONFIG.key,         // хранилище своё: все приложения на одном адресе
-    tables: ['p_pets', ...TABLES, 'tasks', 'task_log', 'sections'],  // на них накладывается очередь (sections только читаем)
+    tables: ['p_pets', ...TABLES, 'p_pics', 'tasks', 'task_log', 'sections'],  // на них накладывается очередь (sections только читаем, p_pics — только неотправленные картинки)
     queue: { ...Object.fromEntries(TABLES.map(k => [k, write])), p_pets: ['insert', 'update'], p_pics: ['insert', 'delete'], tasks: write }, // удалить питомца со всей историей — только со связью
     byId: ['p_pets', ...TABLES, 'p_pics', 'tasks'],
     links: ['pet_id', 'block_id', 'pic_id', 'scheme_id', 'run_id'],

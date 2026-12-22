@@ -177,6 +177,9 @@ details.past[open]>summary{margin-bottom:8px}
 .help p{margin:6px 0 0;color:var(--muted);font-size:14px}
 
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:99px;font-weight:600;font-size:14px;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}
+/* нет связи (offline.js): пометка поверх низа страницы, ничего не сдвигает; сообщения — над ней */
+#net-chip{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:6;height:26px;padding:0 12px;border-radius:13px;border:1px solid var(--warn);background:var(--warn-bg);color:var(--warn-ink);font-size:12.5px;font-weight:600;line-height:24px;white-space:nowrap;box-shadow:var(--shadow)}
+body:has(#net-chip) .toast{bottom:calc(42px + env(safe-area-inset-bottom,0px))}
 .acard{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:24px 20px;display:flex;flex-direction:column;gap:12px;max-width:420px;width:100%;margin:40px auto 0}
 .acard h2{margin:0;font-family:var(--f-display);font-weight:500;font-size:21px;text-align:center}
 @media (max-width:520px){.grid3{grid-template-columns:1fr 1fr}.brand{font-size:17px}.tabs button{font-size:11.5px}.calc b{font-size:17px}}
