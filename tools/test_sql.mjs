@@ -5,7 +5,7 @@ import { buildSchema, readJournal } from '../../1. Общее/База/local.mjs
 
 // вся общая база по журналу «Запущено.txt» + 006; BEZ5=1 / BEZ6=1 — без этих файлов (проверки должны краснеть / остаться зелёными)
 const six = 'Питомцы\\supabase\\006_offline.sql', U = '00000000-0000-0000-0000-0000000000aa';
-const db = await buildSchema([...readJournal().filter(f => f !== six && !(process.env.BEZ5 && f.endsWith('005_no_resurrect.sql'))), ...(process.env.BEZ6 ? [] : [six])]);
+const db = await buildSchema(readJournal().filter(f => !(process.env.BEZ5 && f.endsWith('005_no_resurrect.sql')) && !(process.env.BEZ6 && (f === six || f.endsWith('007_health.sql')))));
 await db.exec(`insert into auth.users(id, email) values ('${U}', 'a@a'); select set_config('request.jwt.claims', '{"sub":"${U}"}', false); set role authenticated;
 insert into sections(name, space, position) values ('Питомцы', 'personal', 1);`);
 

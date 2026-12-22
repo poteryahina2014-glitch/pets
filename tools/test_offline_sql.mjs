@@ -11,7 +11,7 @@ import { buildSchema, readJournal } from '../../1. Общее/База/local.mjs
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const mine = 'Питомцы\\supabase\\006_offline.sql', U = '00000000-0000-0000-0000-0000000000aa';
-const db = await buildSchema([...readJournal().filter(f => f !== mine), ...(process.env.BEZ6 ? [] : [mine, mine])]); // дважды: повторный запуск не ломает
+const db = await buildSchema(readJournal().flatMap(f => f === mine ? (process.env.BEZ6 ? [] : [mine, mine]) : process.env.BEZ6 && f.endsWith('007_health.sql') ? [] : [f])); // дважды: повторный запуск не ломает
 await db.exec(`insert into auth.users(id, email) values ('${U}', 'a@a'); select set_config('request.jwt.claims', '{"sub":"${U}"}', false); set role authenticated;`);
 const q = async (s, p) => (await db.query(s, p)).rows;
 const one = async (s, p) => (await q(s, p))[0];

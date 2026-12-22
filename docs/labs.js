@@ -71,10 +71,22 @@ function html(kind){
 
 /* ---------- запись ---------- */
 const place=x=>String(x||"").trim().toLowerCase();
-// показатели — из прошлого бланка; норма — только той же клиники: у другой она своя
+// показатели — из прошлых бланков этой клиники (сначала самый полный, последний прошлый мог быть коротким), нет её — из последнего чужого;
+// норма — из самого свежего бланка той же клиники: у другой она своя
 function sample(kind,clinic){
-  const ls=table(mine(c.S().labs).filter(l=>l.kind===kind)).cols.reverse(),same=ls.find(l=>place(l.clinic)===place(clinic)),l=same||ls[0];
-  return l?l.rows.map(r=>({g:r.g,n:r.n,u:r.u,lo:same?r.lo:null,hi:same?r.hi:null,v:""})):[];
+  const ls=table(mine(c.S().labs).filter(l=>l.kind===kind)).cols.reverse(),same=ls.filter(l=>place(l.clinic)===place(clinic)),out=new Map();
+  for(const l of (same.length?[...same].sort((a,b)=>b.rows.length-a.rows.length):ls.slice(0,1)))for(const r of l.rows)if(!out.has(keyOf(r))){
+    const f=same.map(x=>x.rows.find(y=>keyOf(y)===keyOf(r))).find(Boolean);
+    out.set(keyOf(r),{g:r.g,n:r.n,u:r.u,lo:f?f.lo:null,hi:f?f.hi:null,v:""});
+  }
+  return[...out.values()];
+}
+// вписала знакомый показатель («альбумин») — та же строка, что раньше: название, единица и норма этой клиники, если их не набрали
+function known(kind,clinic,o){
+  const ls=mine(c.S().labs).filter(l=>l.kind===kind).sort((a,b)=>b.day.localeCompare(a.day)),hit=l=>(l.rows||[]).find(r=>place(r.g)===place(o.g)&&place(r.n)===place(o.n)&&(!o.u||place(r.u)===place(o.u)));
+  const any=ls.map(hit).find(Boolean);if(!any)return o;
+  const r=ls.filter(l=>place(l.clinic)===place(clinic)).map(hit).find(r=>r&&place(r.u)===place(any.u)),bare=!has(o.lo)&&!has(o.hi);
+  return{...o,n:any.n,u:o.u||any.u,lo:bare&&r?r.lo:o.lo,hi:bare&&r?r.hi:o.hi};
 }
 function modal(x,kind){
   kind=x?x.kind:kind;
@@ -104,6 +116,12 @@ function modal(x,kind){
       $m("#lrs").innerHTML=body(sample(kind,$m("#lc").value));
     });
     $m("#lrs").addEventListener("input",()=>m.dataset.rows="1");
+    // норму и единицу знакомого показателя видно сразу, до сохранения
+    $m("#lrs").addEventListener("change",ev=>{
+      if(ev.target.dataset.k!=="n"||!ev.target.value.trim())return;
+      const r=ev.target.closest(".lr"),el=k=>r.querySelector(`[data-k="${k}"]`),o=known(kind,$m("#lc").value,{g:r.closest(".lg").dataset.g,n:el("n").value.trim(),u:el("u").value.trim(),lo:strict(el("lo").value),hi:strict(el("hi").value)});
+      el("n").value=o.n;el("u").value=o.u;for(const k of ["lo","hi"])if(!el(k).value.trim()&&has(o[k]))el(k).value=ru(o[k]);
+    });
     $m("#lsave").onclick=()=>{
       const rows=[],seen=new Set(),stop=(el,t)=>{toast(t,4000);el.focus()};
       for(const g of m.querySelectorAll(".lg"))for(const r of g.querySelectorAll(".lr")){
@@ -121,5 +139,5 @@ function modal(x,kind){
     };
   });
 }
-return{html,modal,table,dist,strict,keyOf,setOnly:v=>{only=v}};
+return{html,modal,table,dist,strict,keyOf,sample,known,setOnly:v=>{only=v}};
 };

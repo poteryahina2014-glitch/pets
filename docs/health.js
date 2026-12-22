@@ -50,14 +50,19 @@ function events(visits,now){
 }
 const flat=s=>String(s??"").toLowerCase().replace(/ё/g,"е");
 const textOf=x=>[fmt(x.day),x.clinic,x.doctor,x.reason||"приём",x.done,x.vax_complex,x.vax_rabies,x.prescribed,x.next_on&&fmt(x.next_on),x.next_why,x.note].filter(Boolean);
-const find=(visits,s)=>{const w=flat(s).trim();return w?visits.filter(x=>textOf(x).some(t=>flat(t).includes(w))):visits};
+// несколько слов — приём, где есть каждое, пусть и в разных полях («нобивак» в прививке, врач — в своей строке)
+const words=s=>flat(s).trim().split(/\s+/).filter(Boolean);
+const find=(visits,s)=>{const w=words(s);return w.length?visits.filter(x=>{const t=flat(textOf(x).join("\n"));return w.every(k=>t.includes(k))}):visits};
 // подсветить найденное: ищем в исходном тексте, а экранируем куски — «&» и «<» не ломают
 function hl(s){
-  s=String(s??"");const w=flat(q).trim(),low=flat(s);
-  if(!w||low.length!==s.length)return esc(s);
+  s=String(s??"");const ws=[flat(q).trim(),...words(q)].filter(Boolean).sort((a,b)=>b.length-a.length),low=flat(s);
+  if(!ws.length||low.length!==s.length)return esc(s);
   let h="",i=0;
-  for(let j;(j=low.indexOf(w,i))>=0;i=j+w.length)h+=esc(s.slice(i,j))+"<mark>"+esc(s.slice(j,j+w.length))+"</mark>";
-  return h+esc(s.slice(i));
+  for(;;){
+    let j=-1,n=0;for(const w of ws){const k=low.indexOf(w,i);if(k>=0&&(j<0||k<j)){j=k;n=w.length}}
+    if(j<0)return h+esc(s.slice(i));
+    h+=esc(s.slice(i,j))+"<mark>"+esc(s.slice(j,j+n))+"</mark>";i=j+n;
+  }
 }
 // по годам, новые сверху
 function years(list,dayOf,row){
@@ -95,8 +100,8 @@ function vax(){
   if(last){const g=gap(last.day,today());h+=`<div class="vline ${g.late?"late":""}"><span>С последней прошло</span><b>${g.t}</b><span class="meta">12 месяцев — ${fmt(addMonths(last.day,12))}</span></div>`}
   return h+`<div class="list"><div class="vx h"><span>Дата</span><span>Прошло с прошлой</span><span>Комплексная</span><span>Бешенство</span><span>Клиника</span><span></span></div>${vs.map(x=>{
     const n=D.ofVisits(x.ids).length;
-    return `<div class="vx ${x.gap&&x.gap.late?"w":""}" data-visit="${x.ids[0]}" role="button" tabindex="0"><b>${fmt(x.day)}</b><span class="gap">${x.gap?x.gap.t:"первая"}</span><span data-l="Комплексная">${esc(x.a.join("; ")||"—")}</span><span data-l="Бешенство">${esc(x.b.join("; ")||"—")}</span><span class="meta">${esc(x.clinic.join("; "))}</span>${!c.ready()?"<span></span>"
-      :n?`<button class="pp" data-doc="${x.ids.join()}" aria-label="Документы: ${n}">📄</button>`:`<button class="pp no" data-docadd="${x.ids[0]}" aria-label="Добавить документ">＋</button>`}</div>`}).join("")}</div>`;
+    return `<div class="vx ${x.gap&&x.gap.late?"w":""}" data-visit="${x.ids[0]}" role="button" tabindex="0"><b>${fmt(x.day)}</b><span class="gap"${x.gap?" data-g":""}>${x.gap?x.gap.t:"первая"}</span><span data-l="Комплексная">${esc(x.a.join("; ")||"—")}</span><span data-l="Бешенство">${esc(x.b.join("; ")||"—")}</span><span class="meta">${esc(x.clinic.join("; "))}</span>${!c.ready()?"<span></span>"
+      :n?`<button class="pp" data-doc="${x.ids.join()}" aria-label="Документы: ${n}">📄</button>`:`<button class="pp no" data-docadd="${x.ids[0]}" aria-label="Добавить документ" title="Добавить документ">＋</button>`}</div>`}).join("")}</div>`;
 }
 
 /* ---------- история ---------- */

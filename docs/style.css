@@ -176,7 +176,7 @@ details.past[open]>summary{margin-bottom:8px}
 .help summary{cursor:pointer;font-weight:600}
 .help p{margin:6px 0 0;color:var(--muted);font-size:14px}
 
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:99px;font-weight:600;font-size:14px;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}
+.toast{position:fixed;pointer-events:none;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:99px;font-weight:600;font-size:14px;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}
 /* нет связи (offline.js): пометка поверх низа страницы, ничего не сдвигает; сообщения — над ней */
 #net-chip{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:6;height:26px;padding:0 12px;border-radius:13px;border:1px solid var(--warn);background:var(--warn-bg);color:var(--warn-ink);font-size:12.5px;font-weight:600;line-height:24px;white-space:nowrap;box-shadow:var(--shadow)}
 body:has(#net-chip) .toast{bottom:calc(42px + env(safe-area-inset-bottom,0px))}
@@ -230,14 +230,16 @@ button.vrow:hover,button.vx:hover{background:var(--surface-2)}
 
 /* здоровье: вкладки, прививки, поиск, анализы, документы, история */
 .seg.h{flex-wrap:nowrap;max-width:none}.seg.h button{flex:1 1 auto}
+@media (min-width:761px) and (max-width:1099px){.seg.h em{display:none}.seg.h button{padding-inline:4px}}
 @media (max-width:760px){.seg.h{flex-wrap:wrap}.seg.h button{flex:1 1 auto;min-width:30%}.seg.h em{display:none}}
 .seg.h em{font-style:normal}
 .vline{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:11px 14px}
 .vline b{font-size:17px}.vline.late{background:var(--warn-bg);border-color:var(--warn);color:var(--warn-ink)}
 .vx{grid-template-columns:130px 170px 1fr 1fr 1fr 70px;align-items:center}
+.vrow.hit{animation:hit 3s}@keyframes hit{0%,60%{background:var(--accent-soft,var(--surface-2))}}
 .vx.w{background:var(--warn-bg)}.vx.w .gap{color:var(--warn-ink);font-weight:700}
 .gap{font-variant-numeric:tabular-nums}
-@media (max-width:760px){.vx{grid-template-columns:1fr 1fr;position:relative}.vx b{grid-column:1}.vx .gap{grid-column:2;text-align:right}.vx .meta{grid-column:1}.vx .pp{grid-column:2;justify-self:end}}
+@media (max-width:760px){.vx{grid-template-columns:1fr 1fr;position:relative}.vx b{grid-column:1}.vx .gap{grid-column:2;text-align:right;white-space:nowrap;justify-self:end}.vx [data-g]::before{content:"с прошлой ";font-weight:400;font-size:12px}.vx .meta{grid-column:1}.vx .pp{grid-column:2;justify-self:end}}
 .pp{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:3px 11px;font-size:12.5px;font-weight:600;color:var(--accent);white-space:nowrap}
 .pp:hover{border-color:var(--accent);background:var(--accent-soft)}
 .pp.no{border-style:dashed;color:var(--muted)}

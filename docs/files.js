@@ -46,13 +46,16 @@ async function keep(){
 const wipe=()=>box("readwrite",s=>s.clear());   // вышла из аккаунта — личных документов на устройстве не остаётся
 
 /* ---------- просмотр на весь экран ---------- */
-let el=null,url=null,turn=0;
+let el=null,url=null,turn=0,back=false;
 function close(){
   turn++;if(url)URL.revokeObjectURL(url);url=null;
   if(el){el.remove();el=null;document.removeEventListener("keydown",keys)}
 }
+// кнопка «назад» на телефоне закрывает документ, а не программу: для просмотра заводится свой шаг истории
+function shut(){close();if(back){back=false;history.back()}}
+addEventListener("popstate",()=>{if(back){back=false;close()}});
 let go=()=>{};
-function keys(e){if(e.key==="Escape")close();else if(e.key==="ArrowLeft")go(-1);else if(e.key==="ArrowRight")go(1)}
+function keys(e){if(e.key==="Escape")shut();else if(e.key==="ArrowLeft")go(-1);else if(e.key==="ArrowRight")go(1)}
 // from — откуда открыли: {visit, ids} (ids — все приёмы строки: на «Прививках» их в один день бывает несколько), {lab} или {} (документы без приёма)
 function view(list,i,from){
   if(!list.length)return;
@@ -63,11 +66,12 @@ function view(list,i,from){
     <button data-e aria-label="Название, удалить">✎</button>${from.visit||from.lab?`<button data-a aria-label="Добавить документ">＋</button>`:""}
     <button data-n="-1" aria-label="Назад"${i?"":" disabled"}>‹</button><small>${i+1} / ${list.length}</small><button data-n="1" aria-label="Дальше"${i<list.length-1?"":" disabled"}>›</button></div><div class="im"><p>Открываю…</p></div>`;
   document.body.append(el);
+  if(!back){back=true;history.pushState({dv:1},"")}
   go=n=>{if(list[i+n])view(list,i+n,from)};
   document.addEventListener("keydown",keys);
-  el.querySelector("[data-x]").onclick=close;
-  el.querySelector("[data-e]").onclick=()=>{close();edit(d,from)};
-  const a=el.querySelector("[data-a]");if(a)a.onclick=()=>{close();add(from)};
+  el.querySelector("[data-x]").onclick=shut;
+  el.querySelector("[data-e]").onclick=()=>{shut();edit(d,from)};
+  const a=el.querySelector("[data-a]");if(a)a.onclick=()=>{shut();add(from)};
   el.querySelectorAll("[data-n]").forEach(b=>b.onclick=()=>go(+b.dataset.n));
   const im=el.querySelector(".im");
   blob(d).then(b=>{
@@ -164,5 +168,5 @@ async function erase(list){
   if(r.error)console.error(r.error);   // строки уже нет — файл никому не виден
   for(const d of list)await box("readwrite",s=>s.delete(d.id));
 }
-return{ofVisits,ofLab,orphans,button,view,add,put,shrink,keep,wipe,erase,close};
+return{ofVisits,ofLab,orphans,button,view,add,put,shrink,keep,wipe,erase,close:shut};
 };
