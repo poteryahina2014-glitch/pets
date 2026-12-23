@@ -16,35 +16,42 @@ const box=(mode,fn)=>(store||(store=new Promise((ok,no)=>{const r=indexedDB.open
   .then(db=>new Promise((ok,no)=>{const x=db.transaction("pics",mode),q=fn(x.objectStore("pics"));x.oncomplete=()=>ok(q&&q.result);x.onabort=x.onerror=()=>no(x.error)})).catch(()=>undefined);
 const keep=(id,data)=>box("readwrite",s=>s.put(data,id));
 async function loadPics(){
-  const need=[...new Set(mine(c.S().periods).map(x=>x.pic_id).filter(id=>id&&!pics.has(id)))];
+  const need=[...new Set([...c.S().pets,...mine(c.S().periods)].map(x=>x.pic_id).filter(id=>id&&!pics.has(id)))];
   if(!need.length||picBusy)return;
-  picBusy=true;
+  picBusy=true;let fresh=false;
   try{
     const rest=[];
-    for(const id of need){const d=await box("readonly",s=>s.get(id));if(d)pics.set(id,d);else rest.push(id)}
+    for(const id of need){const d=await box("readonly",s=>s.get(id));if(d){pics.set(id,d);fresh=true}else rest.push(id)}
     for(let i=0;i<rest.length;i+=20){
       const part=rest.slice(i,i+20),r=await sb.from("p_pics").select("id,data").in("id",part).order("id");
       if(r.error)throw r.error;
       if(!OFF.off)part.forEach(id=>pics.set(id,""));   // без связи — спросим в следующий раз
-      r.data.forEach(x=>{pics.set(x.id,x.data);keep(x.id,x.data)});
+      r.data.forEach(x=>{pics.set(x.id,x.data);keep(x.id,x.data);fresh=true});
     }
     document.querySelectorAll("[data-pic]").forEach(el=>{const d=pics.get(el.dataset.pic);if(d)el.innerHTML=img(d)});
   }catch(e){console.error(e)}finally{picBusy=false}
+  if(fresh)c.picsReady();
 }
+const picOf=x=>x&&x.pic_id&&pics.get(x.pic_id)||"";
+async function addPic(pet,data){const p=await ins("p_pics",{pet_id:pet,data});pics.set(p.id,data);keep(p.id,data);return p.id}
 const img=d=>/^data:image\//.test(d||"")?`<img src="${esc(d)}" alt="">`:"";
 function picHTML(x,icon){const d=x.pic_id&&pics.get(x.pic_id);return `<span class="pic"${x.pic_id?` data-pic="${x.pic_id}"`:""}>${d?img(d):icon}</span>`}
-// уменьшить до 400 px и ~60 КБ, чтобы помещалось в базу
-function shrink(file){
+// уменьшить, чтобы помещалось в базу: корм — до 400 px и ~60 КБ, фото питомца — крупнее (предел базы — 300 000 знаков)
+function shrink(file,side=400,max=90000){
   return new Promise((res,rej)=>{
     const url=URL.createObjectURL(file),im=new Image();
     im.onerror=()=>{URL.revokeObjectURL(url);rej(new Error("не картинка"))};
     im.onload=()=>{
-      const k=Math.min(1,400/Math.max(im.width,im.height)),cv=document.createElement("canvas");
+      URL.revokeObjectURL(url);
+      const cv=document.createElement("canvas");let d;
+      for(let s=side;;s*=.8){
+      const k=Math.min(1,s/Math.max(im.width,im.height));
       cv.width=Math.max(1,Math.round(im.width*k));cv.height=Math.max(1,Math.round(im.height*k));
       const g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,cv.width,cv.height);g.drawImage(im,0,0,cv.width,cv.height);
-      URL.revokeObjectURL(url);
-      let q=.85,d=cv.toDataURL("image/jpeg",q);
-      while(d.length>90000&&q>.4){q-=.15;d=cv.toDataURL("image/jpeg",q)}
+      let q=.85;d=cv.toDataURL("image/jpeg",q);
+      while(d.length>max&&q>.4){q-=.15;d=cv.toDataURL("image/jpeg",q)}
+      if(d.length<=max||s<200)break;   // пёстрое фото не влезло и в худшем качестве — меньше размером
+      }
       res(d);
     };
     im.src=url;
@@ -132,7 +139,7 @@ function periodModal(x,type,blk){
       if(rw.end_on&&rw.start_on&&rw.end_on<rw.start_on)return toast("«По» раньше «С»");
       closeModal();
       save((async()=>{
-        if(picNew){const p=await ins("p_pics",{pet_id:P().id,data:picNew});pics.set(p.id,picNew);keep(p.id,picNew);rw.pic_id=p.id}
+        if(picNew)rw.pic_id=await addPic(P().id,picNew);
         else if(picOff)rw.pic_id=null;
         if(x)await upd("p_periods",x.id,rw);
         else{
@@ -171,5 +178,5 @@ async function blockId(name){
   const b=blocks().find(k=>k.name.toLowerCase()===n.toLowerCase());
   return b?b.id:(await ins("p_blocks",{name:n,icon:"📦",pet_id:P().id,ord:Math.max(0,...blocks().map(k=>k.ord||0))+1})).id;
 }
-return {render,loadPics,periodModal,blockModal,blockOf,blockId};
+return {render,loadPics,picHTML,picOf,addPic,shrink,periodModal,blockModal,blockOf,blockId};
 };

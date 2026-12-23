@@ -675,6 +675,23 @@ def c12(a):
     a.p.locator("#vr").fill("Узи")
     a.click("#vsave")
     a.eq(lambda: base(a, "DB.p_visits.filter(v=>v.reason==='Узи').length"), 1, "Приём записан")
+    a.step("без 009: экранов и новых полей нет, профиль сохраняется")
+    a.js("()=>{window.OLD=false;window.OLD9=true;return PETS_T.load()}")
+    tab(a, "profile")
+    a.eq(a.js("()=>[...document.querySelectorAll('[data-sheet]')].filter(b=>b.offsetParent).length"), 0, "Кнопок новых экранов нет")
+    a.click("[data-act=editpet]")
+    a.eq(a.p.locator("#achr,#acl,#appic").count(), 0, "Новых полей профиля нет")
+    a.p.locator("#ac").fill("Рыжий")
+    a.click("#asave")
+    a.eq(lambda: base(a, "DB.p_pets[0].color"), "Рыжий", "Профиль сохранён")
+    health(a, "vet")
+    a.click("[data-act=newvisit]")
+    a.eq(a.p.locator("#vk").count(), 0, "Вида приёма нет")
+    a.p.locator("#vdr").fill("Врач")
+    a.p.locator("#vr").fill("Без вида")
+    a.click("#vsave")
+    a.eq(lambda: base(a, "DB.p_visits.filter(v=>v.reason==='Без вида').length"), 1, "Приём записан")
+    a.js("()=>{window.OLD9=false;return PETS_T.load()}")
     a.step("загрузка из файла: сбой посередине и повтор")
     a.js("()=>{window.OLD=false;window.confirm=()=>true;return PETS_T.load()}")
     imp = """([png,bad])=>{const up=supabase,F='data:image/jpeg;base64,'+png;NET.badUp=0;let n=0;
@@ -692,6 +709,166 @@ def c12(a):
     a.eq(base(a, got), ["А2,Б1", 5, "1", "Врач,Сидорчук С. С.,Врач"], "Повтор: догрузилось, не задвоилось")
     a.js(imp, [png, False])
     a.eq(base(a, got), ["А2,Б1", 5, "1", "Врач,Сидорчук С. С.,Врач"], "Третий раз — ничего нового")
+    a.step("загрузка из файла: профиль и вид — только в пустое")
+    a.js("()=>PETS_T.importData({pet:{blood:'Z',look:'Чёрный',marks:' '},visits:[{day:'2025-04-02',reason:'Чихает',kind:'uzi'},{day:'2025-11-20',reason:'Прививка',kind:'vax'},{day:'2022-01-01',reason:'Чужой вид',kind:'zzz'}]})")
+    a.eq(base(a, "[DB.p_pets[0].blood,DB.p_pets[0].look,DB.p_pets[0].marks,...['2025-04-02','2025-11-20','2022-01-01'].map(d=>DB.p_visits.find(v=>v.day===d).kind)]"), ["B", "Чёрный", None, "visit", "vax", None], "Заполнено только пустое")
+
+
+def text(a, sel):
+    return a.p.locator(sel).inner_text()
+
+
+def back(a):
+    """«назад» на телефоне: закрывает экран, программа на месте"""
+    a.js("()=>history.back()")
+    expect(a.p.locator(".zag"), "«Назад» закрыла экран").to_have_count(0)
+
+
+def c13(a):
+    phone = a.p.viewport_size["width"] < 600
+    a.step("«Срочно» с любой вкладки")
+    for t in ("today", "health", "weight", "food", "profile"):
+        tab(a, t)
+        a.click("#sos")
+        expect(a.p.locator(".zag h1"), "Экран «Срочно»").to_contain_text("Срочно")
+        if t == "today":
+            fits(a, "Срочно")
+            s = text(a, "#main")
+            for w in ("Айболит", "(000) 111-22-33", "(000) 444-55-66", "Болезнь-1", "Болезнь-2", "из карточки", "нет", "4,68 кг"):
+                a.eq(w in s, True, f"На экране есть «{w}»")
+            a.eq(a.js("()=>document.querySelectorAll('.call a[href^=\"tel:\"]').length"), 3 if phone else 0, "Номера нажимаются только на телефоне")
+        if t in ("today", "weight"):
+            back(a)
+        else:
+            a.click("[data-sheet=back]")
+        a.eq(a.js("()=>document.querySelector('.tabs [aria-pressed=true]').dataset.tab"), t, "Вернулись туда же")
+    a.eq(a.js("()=>document.body.classList.contains('scr')"), False, "Шапка вернулась")
+    a.step("лечащий врач: УЗИ и узкий врач его не меняют, приём — меняет")
+    for kind, who in (("УЗИ", "Сидорчук"), ("Узкий врач", "Сидорчук"), ("Приём", "Новый Приём")):
+        health(a, "vet")
+        a.click("[data-act=newvisit]")
+        a.p.locator("#vr").fill("Проба " + kind)
+        a.p.locator("#vdr").fill("Новый " + kind)
+        if kind == "УЗИ":
+            a.p.locator("#vdn").fill("Без изменений")
+            a.click("#vsave")
+            expect(a.p.locator(".toast"), "Без вида — вопрос").to_contain_text("Выбери, что это было")
+            a.click(a.p.locator("#vk button", has_text="Анализы"))
+        a.click(a.p.locator("#vk button", has_text=kind))
+        a.eq(a.p.locator('#vk [aria-pressed="true"]').all_inner_texts(), [kind], "Выбран один вид")
+        a.click("#vsave")
+        expect(a.p.locator("#modalRoot .modal"), "Окно закрылось").to_have_count(0)
+        a.click("#sos")
+        expect(a.p.locator(".bx.dr"), "Лечащий врач после «" + kind + "»").to_contain_text(who)
+        a.click("[data-sheet=back]")
+    a.eq(base(a, "['УЗИ','Узкий врач','Приём'].map(k=>DB.p_visits.find(v=>v.reason==='Проба '+k).kind)"), ["uzi", "narrow", "visit"], "Вид записан")
+    a.step("профиль: болезни, клиника, фото")
+    tab(a, "profile")
+    a.click("[data-act=editpet]")
+    a.p.locator("#achr").fill("болезнь-3")
+    a.p.locator("#acp").fill("(000) 999-88-77")
+    a.p.locator("#apfile").set_input_files({"name": "1.png", "mimeType": "image/png", "buffer": PNG})
+    expect(a.p.locator("#appic img"), "Фото видно в окне").to_have_count(1)
+    a.click("#asave")
+    a.eq(lambda: base(a, "[DB.p_pets[0].chronic,DB.p_pets[0].clinic_phone,DB.p_pets[0].blood,DB.p_pics.filter(p=>p.id===DB.p_pets[0].pic_id).length]"), ["болезнь-3", "(000) 999-88-77", "B", 1], "Профиль в базе")
+    expect(a.p.locator(".ava img"), "Фото в профиле").to_have_count(1)
+    a.step("«Сводка для врача»")
+    a.click("[data-sheet=sum]")
+    fits(a, "Сводка")
+    s = text(a, ".paper")
+    for w in ("Болезнь-3", "Нобивак Tricat Trio", "вне нормы", "Альбумин", "25–40", "140 (04.2025) → 200 (03.2026) → 175 (10.2026)", "УЗИ", "Без изменений"):
+        a.eq(w in s, True, f"В сводке есть «{w}»")
+    a.eq("Глюкоза" in s, False, "Показателя в норме нет")
+    with a.p.expect_download() as d:
+        a.click("[data-sheet=sumsave]")
+    with open(d.value.path(), "rb") as f:
+        pdf = f.read()
+    a.eq([pdf[:8], pdf.count(b"/Type /Page "), pdf.rstrip()[-5:], len(pdf) > 60000], [b"%PDF-1.4", 1, b"%%EOF", True], "Файл PDF на одну страницу, не пустой")
+    a.eq(a.p.locator(".paper").count(), 1, "Лист для файла убран")
+    if not phone:
+        a.js("()=>{window.print=()=>{window.P1=[document.querySelectorAll('body>.paper.pr').length,document.body.classList.contains('printing')]}}")
+        a.click("[data-sheet=print]")
+        a.eq(a.js("()=>window.P1"), [1, True], "Печатается лист")
+        a.js("()=>dispatchEvent(new Event('afterprint'))")
+        a.eq(a.js("()=>[document.querySelectorAll('.pr').length,document.body.classList.contains('printing')]"), [0, False], "После печати всё вернулось")
+    a.click("[data-sheet=back]")
+    a.step("«Потерялся»")
+    a.click("[data-sheet=lost]")
+    fits(a, "Потерялся")
+    say = lambda: a.p.locator("#lostcv").get_attribute("aria-label") or ""
+    a.eq(lambda: "Ответьте на это сообщение" in say(), True, "Внизу — «ответьте на сообщение»")
+    a.eq(any(x in say() for x in ("000", "999")), False, "Телефона на картинке нет")
+    a.eq(lambda: a.p.locator("#lostcv").get_attribute("data-photo"), "1", "Фото из профиля на картинке")
+    if phone:
+        a.click("[data-sheet=lostedit]")
+    a.p.locator("#l-marks").fill("Белая грудка")
+    a.p.locator("#l-where").fill("Парк")
+    a.eq(lambda: "Белая грудка" in say() and "Где и когда: Парк" in say(), True, "Картинка меняется сразу")
+    a.js("()=>PETS_T.load()")
+    a.eq([a.p.locator("#l-marks").input_value(), a.p.locator("#l-where").input_value()], ["Белая грудка", "Парк"], "Обновление не стёрло набранное")
+    if phone:
+        a.js("()=>{navigator.canShare=()=>true;navigator.share=async d=>{window.SENT=[d.files.length,d.files[0].type,d.files[0].size>10000,Object.keys(d).join()]}}")
+        a.click("[data-sheet=lostsend]")
+        a.eq(lambda: a.js("()=>window.SENT||null"), [1, "image/jpeg", True, "files"], "Картинка отдана телефону")
+    else:
+        with a.p.expect_download() as d:
+            a.click("[data-sheet=lostsave]")
+        with open(d.value.path(), "rb") as f:
+            a.eq(f.read(3), b"\xff\xd8\xff", "Картинка сохранена")
+    back(a)
+    a.eq(lambda: base(a, "[DB.p_pets[0].marks,DB.p_pets[0].look]"), ["Белая грудка", None], "Приметы — в профиле, лишнее не записано")
+    a.click("[data-sheet=lost]")
+    a.eq(a.js("()=>['marks','where'].map(k=>document.getElementById('l-'+k).value)"), ["Белая грудка", "Парк"], "Запомнилось")
+    a.step("вкладка закрывает экран")
+    if not phone:
+        tab(a, "weight")
+        expect(a.p.locator(".zag"), "Экран закрыт").to_have_count(0)
+
+
+def c14(a):
+    a.step("без связи после закрытия: все три экрана")
+    tab(a, "profile")
+    a.click("[data-act=editpet]")
+    a.p.locator("#apfile").set_input_files({"name": "1.png", "mimeType": "image/png", "buffer": PNG})
+    expect(a.p.locator("#appic img"), "Фото видно в окне").to_have_count(1)
+    a.click("#asave")
+    a.eq(lambda: base(a, "!!DB.p_pets[0].pic_id"), True, "Фото записано")
+    a.p.wait_for_timeout(300)
+    net(a, True)
+    reopen(a)
+    a.click("#sos")
+    for w in ("Айболит", "Болезнь-1", "Сидорчук"):
+        expect(a.p.locator("#main"), "Срочно без связи").to_contain_text(w)
+    a.click("[data-sheet=back]")
+    tab(a, "profile")
+    a.click("[data-sheet=sum]")
+    with a.p.expect_download():
+        a.click("[data-sheet=sumsave]")
+    a.click("[data-sheet=back]")
+    a.click("[data-sheet=lost]")
+    a.eq(lambda: a.p.locator("#lostcv").get_attribute("data-photo"), "1", "Фото без связи")
+    a.click("[data-sheet=lostedit]")
+    a.p.locator("#l-look").fill("Полосатый")
+    a.click("[data-sheet=back]")
+    a.step("без связи: болезни и приём")
+    a.click("[data-act=editpet]")
+    a.p.locator("#aal").fill("курица")
+    a.click("#asave")
+    health(a, "vet")
+    a.click("[data-act=newvisit]")
+    a.p.locator("#vr").fill("Проба")
+    a.p.locator("#vdr").fill("Другой Врач")
+    a.click(a.p.locator("#vk button", has_text="Приём"))
+    a.click("#vsave")
+    expect(a.p.locator("#modalRoot .modal"), "Окно закрылось").to_have_count(0)
+    a.click("#sos")
+    for w in ("Другой Врач", "курица"):
+        expect(a.p.locator("#main"), "Новое видно сразу").to_contain_text(w)
+    a.step("связь появилась — всё в базе")
+    a.js("async()=>{NET.off=false;await OFF.sync()}")
+    net(a, False)
+    sent(a)
+    a.eq(base(a, "[DB.p_pets[0].look,DB.p_pets[0].allergy,DB.p_pets[0].blood,DB.p_visits.find(v=>v.reason==='Проба').kind]"), ["Полосатый", "курица", "B", "visit"], "Дошло")
 
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC")
@@ -702,7 +879,9 @@ CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.htm
           ("Без связи: первый раз и честные отказы", c8, 375, 812, "/test"),
           ("Здоровье: поиск, прививки, анализы, история — телефон", c9, 375, 812, "/test"), ("Здоровье: то же, ПК", c9, 1200, 900, "/test"),
           ("Документы", c10, 375, 812, "/test"), ("Документы и анализы без связи", c11, 1200, 900, "/test"),
-          ("Старая база и загрузка из файла", c12, 1200, 900, "/test")]
+          ("Старая база и загрузка из файла", c12, 1200, 900, "/test"),
+          ("Срочно, сводка, потерялся — телефон", c13, 375, 812, "/test"), ("Срочно, сводка, потерялся — ПК", c13, 1200, 900, "/test"),
+          ("Срочно, сводка, потерялся без связи", c14, 375, 812, "/test")]
 
 
 # ---------------- запуск ----------------

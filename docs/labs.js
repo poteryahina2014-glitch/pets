@@ -32,6 +32,8 @@ function textOut(s,r){
   }
   return /^(не обнаруж|отсутств|отр|нет$|норм|normal|neg)/i.test(s)?false:null;
 }
+// показатель вне нормы своего бланка: число или понятное слово; «в работе» и без нормы — нет
+const isOut=r=>has(r.v)&&(typeof r.v==="number"?!!dist(r.v,r):textOut(r.v,r)===true);
 const keyOf=r=>[r.g,r.n,r.u].map(x=>String(x||"").trim().toLowerCase()).join("|");   // другая единица — другая строка: числа не сравнить
 function table(labs){
   const cols=labs.filter(l=>(l.rows||[]).length).sort((a,b)=>a.day.localeCompare(b.day)||String(a.created_at).localeCompare(String(b.created_at)));
@@ -160,5 +162,5 @@ function modal(x,kind){
     };
   });
 }
-return{html,modal,table,dist,textOut,strict,keyOf,sample,known,setOnly:v=>{only=v}};
+return{html,modal,table,dist,textOut,isOut,norm,ru,strict,keyOf,sample,known,setOnly:v=>{only=v}};
 };

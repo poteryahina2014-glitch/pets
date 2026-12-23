@@ -122,6 +122,8 @@ function loadBad(e){
     ?`<div class="empty"><b>База ещё не готова</b>Нужно один раз запустить в Supabase → SQL Editor сначала <code>016_early.sql</code> из «Задач», потом <code>001_pets.sql</code> и <code>003_use.sql</code> отсюда.<br><small>${esc(m)}</small></div>`
     :`<div class="empty"><b>Не удалось загрузить</b><small>${esc(m)}</small><br><button class="btn pri" data-act="retry">Повторить</button></div>`;
 }
+// поля 009_care.sql (болезни, клиника, фото, вид приёма): пока его не запустили, новых экранов и полей не видно
+const care=()=>{const p=S&&P();return !!p&&"clinic_phone" in p};
 // записать и перечитать всё: многое за нас меняют триггеры базы
 async function save(p,msg){
   busy++;
@@ -172,7 +174,7 @@ function setUser(u){
   if(was!==user.id){S=null;setTimeout(()=>load().finally(()=>{if(user)listen()}),0)}
 }
 sb.auth.onAuthStateChange((ev,session)=>{
-  if(ev==="SIGNED_OUT"){OFF.signedOut();D().close();D().wipe();return setUser(null)}
+  if(ev==="SIGNED_OUT"){OFF.signedOut();D().close();X().close(true);D().wipe();return setUser(null)}
   // вход истёк, а связи нет: supabase отвечает «никого» — остаёмся с тем, кто вошёл на этом устройстве
   setUser(session?session.user:OFF.savedUser());
 });
@@ -227,7 +229,10 @@ function render(){
   const ps=pets();
   $("#petSwitch").innerHTML=ps.length>1?ps.map(x=>`<button data-pet="${x.id}" aria-pressed="${x.id===p.id}" aria-label="${esc(x.name)}">${KINDS[x.kind].icon}</button>`).join(""):"";
   const n=p?lateCount():0;$("#cntLate").hidden=!n;$("#cntLate").textContent=n;
+  $("#sos").hidden=!care();
   if(!p)return renderFirst();
+  if(!care())X().close(true);
+  if(X().on())return X().show(main);
   ({today:renderToday,health:renderHealth,weight:renderWeight,food:renderFood,profile:renderProfile}[tab]||renderToday)();
 }
 
@@ -578,6 +583,7 @@ function vaxModal(){
       if(!a&&!b){toast("Впиши вакцину: комплексную или от бешенства",4000);m.querySelector("#vxc").focus();return}
       const row={day:v("#vd")||today(),clinic:v("#vc"),reason:a&&b?"Прививки: комплексная и бешенство":a?"Прививка: комплексная":"Прививка: бешенство",vax_complex:a,vax_rabies:b,note:v("#vo"),prep_days:30};
       if(ready())row.doctor=v("#vdr");
+      if(care())row.kind="vax";
       saveVisit(null,row);
     };
   });
@@ -588,6 +594,7 @@ function visitModal(x,pre){
   openModal(`<h2>${x?"Приём":"Новый приём"}</h2>
     <div class="grid2"><div class="fld"><label for="vd">Дата</label><input id="vd" type="date" value="${e.day}"></div>
       <div class="fld"><label for="vc">Клиника</label><input id="vc" value="${esc(e.clinic||"")}"></div></div>
+    ${care()?`<div class="fld"><span class="lb" id="vkl">Что это было</span><div class="chips" id="vk" role="group" aria-labelledby="vkl">${Object.entries(X().VISIT).map(([k,t])=>`<button type="button" data-k="${k}" aria-pressed="${k===e.kind}">${t}</button>`).join("")}</div></div>`:""}
     ${doctorField(e.doctor)}
     <div class="fld"><label for="vr">Зачем пришли</label><input id="vr" value="${esc(e.reason||"")}" placeholder="Прививка, анализ крови…"></div>
     <div class="fld"><label for="vdn">Что сделали по факту</label><textarea id="vdn">${esc(e.done||"")}</textarea></div>
@@ -602,6 +609,8 @@ function visitModal(x,pre){
     <div class="mact">${x?`<button class="btn danger left" id="vdel">Удалить</button>`:""}<button class="btn" data-close>Отмена</button><button class="btn pri" id="vsave">Сохранить</button></div>`,m=>{
     m.classList.add("fixed");
     const v=id=>m.querySelector(id).value.trim()||null;
+    let kind=e.kind||null;
+    m.querySelectorAll("#vk button").forEach(b=>b.onclick=()=>{kind=kind===b.dataset.k?null:b.dataset.k;m.dataset.dirty="1";m.querySelectorAll("#vk button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.k===kind))});
     m.querySelectorAll("[data-next]").forEach(b=>b.onclick=()=>{const d=m.querySelector("#vd").value||today(),k=b.dataset.next;
       m.querySelector("#vn").value=k==="w2"?addDays(d,14):addMonths(d,+k);m.dataset.dirty="1"});
     if(x)armDelete(m.querySelector("#vdel"),"Удалить запись?",()=>{closeModal();save(rm("p_visits",x.id),"Удалено")});
@@ -610,6 +619,11 @@ function visitModal(x,pre){
       const row={day:v("#vd")||today(),clinic:v("#vc"),reason:v("#vr"),done:v("#vdn"),prescribed:v("#vp"),next_on:v("#vn"),next_why:v("#vw"),note:v("#vo"),vax_complex:v("#vxc"),vax_rabies:v("#vxr"),prep_days:prepDays(m.querySelector("#vpd").value)};
       if(!["reason","done","prescribed","next_on","next_why","note","vax_complex","vax_rabies"].some(k=>row[k])){toast("Приём пустой: впиши хотя бы, зачем пришли",4000);m.querySelector("#vr").focus();return}
       if(ready())row.doctor=v("#vdr");
+      if(care()){
+        row.kind=kind||(hasVax(row)?"vax":null);
+        // от вида зависит, кто лечащий врач: у нового приёма с врачом спросить
+        if(!x&&row.doctor&&!row.kind){toast("Выбери, что это было: приём, анализы, УЗИ…",4000);m.querySelector("#vk button").focus();return}
+      }
       saveVisit(x,row);
     };
   });
@@ -724,7 +738,7 @@ function weightModal(w){
 
 /* ===== Что используем — use.js ===== */
 let use=null;
-const U=()=>use||(use=makeUse({esc,fmt,today,addDays,daysBetween,plural,dueBadge,mine,P,openModal,closeModal,armDelete,toast,save,ins,upd,rm,wr,sb,$,S:()=>S}));
+const U=()=>use||(use=makeUse({esc,fmt,today,addDays,daysBetween,plural,dueBadge,mine,P,openModal,closeModal,armDelete,toast,save,ins,upd,rm,wr,sb,$,S:()=>S,picsReady:()=>{if(S&&P()&&X().on()==="lost")render()}}));
 function renderFood(){U().render(main)}
 /* ===== Документы — files.js, анализы — labs.js, приёмы, прививки, история — health.js ===== */
 let docs=null,labs=null,health=null;
@@ -732,16 +746,26 @@ const D=()=>docs||(docs=makeDocs({esc,fmt,today,plural,mine,P,openModal,closeMod
 const LB=()=>labs||(labs=makeLabs({esc,fmt,today,mine,P,openModal,closeModal,armDelete,toast,save,ins,upd,rm,S:()=>S,D}));
 const H=()=>health||(health=makeHealth({esc,fmt,today,addMonths,daysBetween,plural,dueBadge,mine,S:()=>S,D,ready}));
 
+const X=()=>sheets||(sheets=makeSheets({esc,fmt,today,addDays,daysBetween,plural,n2,age,mine,P,KINDS,ls,toast,save,upd,render,wOf,S:()=>S,LB,H,photo:()=>{U().loadPics();return U().picOf(P())},setPhoto}));
+let sheets=null;
+// новое фото питомца: картинка в p_pics, прежняя убирается
+async function setPhoto(p,file){
+  let d;try{d=await U().shrink(file,1200,290000)}catch(e){return toast("Не удалось прочитать картинку")}
+  return save(U().addPic(p.id,d).then(async id=>{await upd("p_pets",p.id,{pic_id:id});if(p.pic_id)await rm("p_pics",p.pic_id)}),"Фото сохранено");
+}
+
 /* ===== Профиль и заметки ===== */
 function renderProfile(){
+  U().loadPics();   // фото — и без связи: с устройства
   const p=P(),ns=mine(S.notes).sort((a,b)=>(b.pinned-a.pinned)||b.updated_at.localeCompare(a.updated_at));
-  const fields=[["Вид",KINDS[p.kind].name],["День рождения",p.birthday?fmt(p.birthday)+" · "+age(p.birthday):""],["Пол",p.sex],["Порода",p.breed],["Окрас",p.color],["Чип",p.chip],
+  const fields=[["Вид",KINDS[p.kind].name],["День рождения",p.birthday?fmt(p.birthday)+" · "+age(p.birthday):""],["Пол",p.sex],["Порода",p.breed],["Окрас",p.color],["Группа крови",p.blood],["Хронические болезни",p.chronic],["Аллергия",p.allergy],["Клиника",[p.clinic,p.clinic_phone].filter(Boolean).join("\n")],["Особые приметы",p.marks],["Чип",p.chip],
     ["Вес",p.w_min||p.w_max?`зона ${n2(+p.w_min||0)}–${n2(+p.w_max||0)} кг, обычный ${n2(+p.w_norm||0)} кг`:""]].filter(f=>f[1]);
-  let h=`<div class="card"><div class="ch"><span class="ic" style="font-size:30px;width:56px;height:56px;border-radius:16px;background:var(--accent-soft);display:grid;place-items:center">${KINDS[p.kind].icon}</span>
+  let h=`<div class="pcard"><div class="card"><div class="ch"><span class="ava">${U().picHTML(p,KINDS[p.kind].icon)}</span>
     <span class="tx"><h3 style="font-size:20px">${esc(p.name)}</h3>${p.birthday?`<span class="meta">${age(p.birthday)}</span>`:""}</span>
-    <button class="icon" data-act="editpet" aria-label="Изменить профиль">✎</button></div>
-    <dl class="kv">${fields.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
-    ${p.notes?`<div style="white-space:pre-wrap">${esc(p.notes)}</div>`:""}</div>`;
+    <button class="icon" data-act="editpet" aria-label="Изменить профиль">✎</button></div></div>
+    ${care()?`<div class="two"><button class="btn" data-sheet="sum">📋 Сводка для врача</button><button class="btn" data-sheet="lost">🔎 Потерялся</button></div>`:""}
+    <div class="card"><dl class="kv">${fields.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+    ${p.notes?`<div style="white-space:pre-wrap">${esc(p.notes)}</div>`:""}</div></div>`;
   let r=`<section class="sec"><div class="sh">📝 Заметки<span class="sp"><button class="btn sm" data-act="newnote">＋ Заметка</button></span></div>
     ${ns.length?`<div class="list">${ns.map(x=>`<button class="row" data-note="${x.id}"><span class="tx"><span class="nm">${x.pinned?"📌 ":""}${esc(x.title)}</span>${x.body?`<span class="meta" style="white-space:pre-wrap">${esc(x.body.length>220?x.body.slice(0,220)+"…":x.body)}</span>`:""}</span></button>`).join("")}</div>`
     :`<div class="empty">Пока пусто</div>`}</section>`;
@@ -750,13 +774,23 @@ function renderProfile(){
   main.innerHTML=`<div class="c2"><div class="ca">${h}</div><div class="ca">${r}</div></div>`;
 }
 function petModal(p){
+  const more=care(),nb=`<div class="fld"><label for="an">Имя</label><input id="an" value="${esc(p.name)}"></div>
+      <div class="fld"><label for="ab">День рождения</label><input id="ab" type="date" value="${p.birthday||""}"></div>`;
+  let pic=U().picOf(p),picNew=null,picOff=false;
   openModal(`<h2>${KINDS[p.kind].icon} Профиль</h2>
-    <div class="grid2"><div class="fld"><label for="an">Имя</label><input id="an" value="${esc(p.name)}"></div>
-      <div class="fld"><label for="ab">День рождения</label><input id="ab" type="date" value="${p.birthday||""}"></div></div>
+    ${more?`<div class="picrow"><div class="picbox ava"><button type="button" class="pic big-pic" id="appic" aria-label="Выбрать фото"></button><button type="button" class="btn sm ghost" id="appx">✕ Убрать</button><input type="file" id="apfile" accept="image/*" hidden></div><div class="picf">${nb}</div></div>`:`<div class="grid2">${nb}</div>`}
     <div class="grid3"><div class="fld"><label for="as">Пол</label><input id="as" value="${esc(p.sex||"")}"></div>
       <div class="fld"><label for="abr">Порода</label><input id="abr" value="${esc(p.breed||"")}"></div>
       <div class="fld"><label for="ac">Окрас</label><input id="ac" value="${esc(p.color||"")}"></div></div>
-    <div class="fld"><label for="ach">Чип / клеймо</label><input id="ach" value="${esc(p.chip||"")}"></div>
+    ${more?`<div class="grid2"><div class="fld"><label for="ach">Чип / клеймо</label><input id="ach" value="${esc(p.chip||"")}"></div>
+      <div class="fld"><label for="abl">Группа крови</label><input id="abl" value="${esc(p.blood||"")}"></div></div>
+    <div class="fld"><label for="achr">Хронические болезни</label><input id="achr" value="${esc(p.chronic||"")}"></div>
+    <div class="fld"><label for="aal">Аллергия</label><input id="aal" value="${esc(p.allergy||"")}"></div>
+    <div class="fld"><label for="amk">Особые приметы</label><input id="amk" value="${esc(p.marks||"")}" placeholder="глаза, пятна, ошейник"></div>
+    <div class="grid2"><div class="fld"><label for="acl">Клиника</label><input id="acl" value="${esc(p.clinic||"")}"></div>
+      <div class="fld"><label for="acp">Телефоны клиники</label><textarea id="acp" rows="2">${esc(p.clinic_phone||"")}</textarea></div></div>
+    <div class="fld"><label for="aci">Адрес и часы работы</label><textarea id="aci">${esc(p.clinic_info||"")}</textarea></div>`
+    :`<div class="fld"><label for="ach">Чип / клеймо</label><input id="ach" value="${esc(p.chip||"")}"></div>`}
     <div class="grid2"><div class="fld"><label for="wmin">Вес не ниже, кг</label><input id="wmin" inputmode="decimal" value="${p.w_min?n2(+p.w_min):""}"></div>
       <div class="fld"><label for="wmax">Вес не выше, кг</label><input id="wmax" inputmode="decimal" value="${p.w_max?n2(+p.w_max):""}"></div>
       <div class="fld"><label for="wnorm">Обычный вес, кг</label><input id="wnorm" inputmode="decimal" value="${p.w_norm?n2(+p.w_norm):""}"></div>
@@ -765,11 +799,23 @@ function petModal(p){
     <div class="mact"><button class="btn danger left" id="adel">Удалить</button><button class="btn" data-close>Отмена</button><button class="btn pri" id="asave">Сохранить</button></div>`,m=>{
     m.classList.add("fixed");
     const v=id=>m.querySelector(id).value.trim()||null;
+    if(more){
+      const f=m.querySelector("#apfile"),drawPic=()=>{m.querySelector("#appic").innerHTML=pic?`<img src="${esc(pic)}" alt="">`:KINDS[p.kind].icon;m.querySelector("#appx").style.visibility=pic||p.pic_id&&!picOff?"visible":"hidden"};drawPic();
+      m.querySelector("#appic").onclick=()=>f.click();
+      f.onchange=async()=>{if(!f.files[0])return;try{pic=picNew=await U().shrink(f.files[0],1200,290000);picOff=false;m.dataset.dirty="1";drawPic()}catch(e){toast("Не удалось прочитать картинку")}f.value=""};
+      m.querySelector("#appx").onclick=()=>{pic="";picNew=null;picOff=true;m.dataset.dirty="1";drawPic()};
+    }
     armDelete(m.querySelector("#adel"),"Удалить профиль и ВСЮ историю?",()=>{const ds=mine(S.docs);closeModal();save(rm("p_pets",p.id).then(()=>D().erase(ds)),"Профиль удалён")});
     m.querySelector("#asave").onclick=()=>{
       const row={name:v("#an")||p.name,birthday:v("#ab"),sex:v("#as"),breed:v("#abr"),color:v("#ac"),chip:v("#ach"),notes:v("#ao"),
         w_min:num(v("#wmin")),w_max:num(v("#wmax")),w_norm:num(v("#wnorm")),w_jump:Math.round(num(v("#wj"))||0)||null};
-      closeModal();save(upd("p_pets",p.id,row).then(()=>syncName(p.kind,row.name)),"Сохранено");
+      if(more)Object.assign(row,{blood:v("#abl"),chronic:v("#achr"),allergy:v("#aal"),marks:v("#amk"),clinic:v("#acl"),clinic_phone:v("#acp"),clinic_info:v("#aci")});
+      closeModal();save((async()=>{
+        if(picNew)row.pic_id=await U().addPic(p.id,picNew);else if(picOff)row.pic_id=null;
+        await upd("p_pets",p.id,row);
+        if(p.pic_id&&"pic_id" in row)await rm("p_pics",p.pic_id);
+        await syncName(p.kind,row.name);
+      })(),"Сохранено");
     };
   });
 }
@@ -795,11 +841,14 @@ const HELP=[
   ["Как это связано с «Задачами»","Все напоминания живут в «Задачах»: там же пуши на телефон и утренняя проверка. Задачи с пометкой питомца видны в обоих приложениях — это одна и та же задача, отметили в одном месте — отмечено и в другом. Новые задачи отсюда попадают в раздел «Питомцы»."],
   ["Уведомления","Пуши на телефон включаются в «Задачах» (⚙ → «Уведомления»): все напоминания отсюда приходят оттуда. Новая задача отсюда появляется и в «Задачах» — в разделе «Питомцы», со значком питомца; отметили здесь — отмечено и там. Повтор, который здесь не настроить, меняется в «Задачах». Задачи, созданные из лекарств, схем, приёмов или корма, меняются там, откуда созданы."],
   ["Загрузка из файла","⚙ → «Загрузить из файла»: файл готовит Claude — вес, приёмы у врача, корм, заметки для выбранного питомца. Что уже есть, не задваивается. В файле могут быть и анализы с документами: их много, поэтому загрузка идёт минуту-две, окно не закрывай; прервалось — загрузи тот же файл ещё раз, продолжит с того же места. Загруженные раньше приёмы обновляются, только если ты их не меняла. «Скачать копию» — сохранить записи в файл (сами документы туда не входят)."],
-  ["Профиль","Имя, вид, порода, день рождения и заметки (что любит и не любит, важное про здоровье). День рождения попадает в «Задачи» ежегодным событием; имя — то же, что у значка питомца в «Задачах»."],
+  ["Срочно","Красная кнопка 🚨 вверху на любой вкладке: клиника с телефонами (на телефоне нажми на номер — позвонит), лечащий врач, хронические болезни, аллергия, что принимает сейчас, вес, возраст и группа крови. Открывается и без интернета. Клинику, болезни и группу крови меняешь в «Профиле» (✎), остальное берётся из записей. Лечащий врач — врач последнего приёма, где отмечено «Приём»: УЗИ, анализы, прививки и узкие врачи не считаются."],
+  ["Сводка для врача","Профиль → «Сводка для врача»: один лист из записей — болезни, лекарства, вес, прививки, чем болел, последние анализы вне нормы бланка, креатинин по датам, последнее УЗИ. «Сохранить файлом» — PDF на один лист А4, «Отправить» (на телефоне) — сразу в сообщение, «Напечатать» — на компьютере. Чтобы УЗИ попало сюда, у приёма должно быть отмечено «УЗИ». Это только записи, без выводов."],
+  ["Потерялся","Профиль → «Потерялся»: готовая картинка для чатов и соцсетей. Меняешь поля — картинка меняется сразу (на телефоне поля открывает «✎ Изменить»). Окрас и приметы запоминаются в профиле, «Где» и «Когда» — только на этом устройстве, на две недели. Фото — то же, что в профиле: новое его заменит. Картинку можно скопировать, сохранить или отправить."],
+  ["Профиль","Имя, вид, порода, день рождения, фото, болезни, клиника и заметки (что любит и не любит, важное про здоровье). Хронические болезни — через запятую, пояснение — в скобках в конце; телефоны клиники — каждый с новой строки. День рождения попадает в «Задачи» ежегодным событием; имя — то же, что у значка питомца в «Задачах»."],
   ["Сегодня","Красная плашка — то, что пора было сделать, а не сделано. Ниже — дела на сегодня, «Скоро» на 30 дней вперёд (жёлтым — когда уже пора готовиться) и регулярный уход. Щелчок по названию — изменить."],
   ["Снять отметку","Отметила по ошибке: сегодняшнее — нажми ✓ ещё раз у зачёркнутой строки; задачу из лекарства, приёма или схемы — щёлкни по названию → «Снять последнюю отметку»; сделанный шаг схемы — щёлкни по нему → «Снять отметку»."],
   ["Задача «Записаться»","За 30 дней до следующего приёма или до прививки в «Задачах» появляется «Записаться: …» и висит, пока не отметишь. На сам день — своя задача. Сколько дней — поле «Записаться за, дней» у приёма и у схемы; пусто — не нужна. Если до срока уже меньше, задача не создаётся."],
-  ["Ветклиника","Дневник приёмов по годам: зачем пришли, что сделали по факту, что назначили. Щелчок по строке — открыть. Поиск находит слово в любом поле приёма: диагноз, лекарство, врач, клиника, дата. «Следующий приём» сразу становится задачей; «через полгода» и другие кнопки считают от даты приёма. В скобках после лекарства — от чего его обычно применяют, это не диагноз."],
+  ["Ветклиника","Дневник приёмов по годам: зачем пришли, что сделали по факту, что назначили. «Что это было» — вид записи; лечащий врач в «Срочно» берётся только из вида «Приём». Щелчок по строке — открыть. Поиск находит слово в любом поле приёма: диагноз, лекарство, врач, клиника, дата. «Следующий приём» сразу становится задачей; «через полгода» и другие кнопки считают от даты приёма. В скобках после лекарства — от чего его обычно применяют, это не диагноз."],
   ["Документы","Под приёмом — «📄 Документ» (или сколько их): откроется на весь экран, ‹ › — листать, нажатие на лист — крупнее, ✎ — название или удалить, ＋ — добавить ещё. «＋ документ» — под приёмом, где документа нет: фото или PDF до 10 МБ, фото само уменьшится. Один лист бывает у нескольких приёмов: «Убрать отсюда» убирает его только у этого. Удалила приём — его документы остаются, кнопка «Документы без приёма» под списком. Документы закрыты: открываются только под твоим входом."],
   ["Прививки","Все прививки по датам: комплексная и от бешенства за один день — одна строка. «Прошло с прошлой» — сколько времени между датами; больше 12 месяцев — строка жёлтая. Сверху — сколько прошло с последней. «＋ Прививка» подставляет вакцины с прошлого раза: сделали другую — впиши её, сделали одну — вторую сотри. Это те же приёмы ветклиники: прививка записана в приёме, поэтому ничего не задваивается. Ниже — схема подготовки: цепочка шагов, например: от блох → через 5 дней от глистов → через 10 дней прививка (интервалы — как скажет врач). «Начать» — каждому шагу появляется задача. Отметила шаг позже или раньше (по кружку или названию) — сроки следующих сдвигаются сами. Шаг перенесли (например, клиника перенесла анализ) — щёлкни по шагу → «Перенести на…»: задача в «Задачах» переедет, следующие шаги посчитаются от новой даты. Сдвинула начало — сдвинутся несделанные. После последнего шага новый круг ставится сам через заданное число месяцев. Изменения схемы касаются новых кругов. Записала прививку в приёме — шаг «Прививка» идущего круга отмечается сам, тем же днём."],
   ["Анализ крови и мочи","Каждый столбец — один бланк, норма — та, что напечатана в нём. Красное — вне нормы своего бланка. Стрелка — больше или меньше, чем в прошлый раз: зелёная — ближе к норме, красная — дальше от неё; серая — в норме, или норма в бланке другая (другая клиника), и сравнивать нечестно. Это только цифры, не диагноз. Нажми на дату — откроется бланк; ✎ под датой — изменить. «＋ Анализ»: показатели и норма подставляются из прошлого бланка той же клиники, лишние оставь пустыми. Анализ без показателей попадает в список «Без результатов»; пустой сохраняется вторым нажатием. Результаты словами («+++», «1–5») тоже краснеют, если норма бланка их не допускает; непонятное слово остаётся без цвета."],
@@ -843,6 +892,7 @@ function openGear(){openModal(`<h2>Настройки</h2>
 /* загрузка из файла: {weights:[{day,kg,note}], visits:[{day,clinic,reason,done,prescribed,note,vax_complex,vax_rabies,was}], periods:[{type,block,name,brand,…}], notes:[{title,body}],
    labs:[{kind,day,clinic,note,rows}], docs:[{title,file:"data:…",visits:[дни],labs:[{kind,day}]}]}
    Уже загруженный приём обновляется, только если поле сейчас такое же, как в was (Юля его не меняла); прививки и врач — только в пустые поля. */
+const CARE=["chronic","allergy","blood","clinic","clinic_phone","clinic_info","look","marks"];
 async function importData(d){
   if(!await load()){noNet();return}   // сверяем со свежим: на экране могло быть старое (правила с телефона)
   if(!ready()&&((d.labs||[]).length||(d.docs||[]).length||(d.visits||[]).some(x=>x.doctor)))return toast("Не удалось загрузить: база ещё не обновлена для анализов и документов",7000);
@@ -858,13 +908,14 @@ async function importData(d){
     const e=onDay.find(v=>key(v.reason)===key(x.reason))||(onDay.length===1&&fv.filter(y=>y.day===x.day).length===1?onDay[0]:null);
     if(!e){
       // следующий приём ставим, только если он ещё впереди (иначе получится старая задача)
-      V.push({pet_id:p.id,day:x.day,clinic:x.clinic||null,reason:x.reason||null,done:x.done||null,prescribed:x.prescribed||null,note:x.note||null,vax_complex:x.vax_complex||null,vax_rabies:x.vax_rabies||null,...(ready()?{doctor:x.doctor||null}:{}),
+      V.push({pet_id:p.id,day:x.day,clinic:x.clinic||null,reason:x.reason||null,done:x.done||null,prescribed:x.prescribed||null,note:x.note||null,vax_complex:x.vax_complex||null,vax_rabies:x.vax_rabies||null,...(ready()?{doctor:x.doctor||null}:{}),...(care()?{kind:X().VISIT[x.kind]?x.kind:null}:{}),
         next_on:isDay(x.next_on)&&x.next_on>=today()?x.next_on:null,next_why:x.next_why||null,prep_days:x.prep_days??30});
       continue;
     }
     const patch={};let touched=false;
     for(const f of ["clinic","reason","done","prescribed","note"])if(x.was&&f in x.was&&!same(e[f],x[f])){if(same(e[f],x.was[f]))patch[f]=x[f]||null;else touched=true}
     for(const f of ["vax_complex","vax_rabies","doctor"])if(x[f]&&!e[f])patch[f]=x[f];
+    if(care()&&X().VISIT[x.kind]&&!e.kind)patch.kind=x.kind;
     if(touched)kept++;
     if(Object.keys(patch).length)VU.push([e.id,patch]);
   }
@@ -872,21 +923,23 @@ async function importData(d){
     check_on:isDay(x.check_on)&&x.check_on>=today()?x.check_on:null,note:x.note||null},block:x.block})).filter(x=>!have.p.has(key(x.row.type,x.row.name,x.row.start_on)));
   const N=(d.notes||[]).filter(x=>x.title).map(x=>({pet_id:p.id,title:x.title,body:x.body||null,pinned:!!x.pinned})).filter(x=>!have.n.has(key(x.title)));
   const bday=!p.birthday&&isDay(d.pet?.birthday)?d.pet.birthday:null;
+  // профиль — только пустые поля
+  const PF=Object.fromEntries(["sex","breed","color","chip","notes",...(care()?CARE:[])].filter(k=>!p[k]&&typeof d.pet?.[k]==="string"&&d.pet[k].trim()).map(k=>[k,d.pet[k].trim()])),pf=Object.keys(PF).length;
   // анализ без показателей («бланка нет») не добавляем, если за этот день уже есть любой
   const hasLab=x=>mine(S.labs).some(l=>l.kind===x.kind&&l.day===x.day&&(!(x.rows||[]).length||(l.rows||[]).length&&key(l.clinic)===key(x.clinic))),L=(d.labs||[]).filter(x=>["blood","urine"].includes(x.kind)&&isDay(x.day)&&!hasLab(x))
     .map(x=>({pet_id:p.id,kind:x.kind,day:x.day,clinic:x.clinic||null,note:x.note||null,doc_ids:[],rows:(x.rows||[]).filter(r=>r.n).map(r=>({g:String(r.g||""),n:String(r.n),u:String(r.u||""),lo:num(r.lo),hi:num(r.hi),v:typeof r.v==="number"?r.v:String(r.v??"")}))}));
   const haveD=new Set(mine(S.docs).map(x=>key(x.title))),DC=(d.docs||[]).filter(x=>x.title&&/^data:(image\/jpeg|application\/pdf);base64,/.test(x.file||"")&&!haveD.has(key(x.title)));
-  const total=W.length+V.length+PR.length+N.length+L.length+DC.length+(bday?1:0);
+  const total=W.length+V.length+PR.length+N.length+L.length+DC.length+(bday?1:0)+pf;
   const left=kept?`, не тронуто (менялись у тебя): ${kept}`:"";
   if(!total&&!VU.length)return toast("Новых записей в файле нет — всё уже загружено"+left,6000);
-  if(!confirm(`Загрузить для «${p.name}»: взвешиваний ${W.length}, приёмов ${V.length}, корм и средства ${PR.length}, заметок ${N.length}${L.length?", анализов "+L.length:""}${DC.length?", документов "+DC.length:""}${bday?", день рождения "+fmt(bday):""}${VU.length?"; обновить приёмов "+VU.length:""}${left}?`))return;
+  if(!confirm(`Загрузить для «${p.name}»: взвешиваний ${W.length}, приёмов ${V.length}, корм и средства ${PR.length}, заметок ${N.length}${L.length?", анализов "+L.length:""}${DC.length?", документов "+DC.length:""}${bday?", день рождения "+fmt(bday):""}${pf?", полей профиля "+pf:""}${VU.length?"; обновить приёмов "+VU.length:""}${left}?`))return;
   const put=(t,rows)=>rows.length?wr(sb.from(t).insert(rows)):null;
   await save((async()=>{
     const ids=new Map();
     for(const b of new Set(PR.filter(x=>x.row.type==="other"&&x.block).map(x=>x.block)))ids.set(b,await U().blockId(b));
     // ряды с одинаковым набором полей — иначе база ругается
     const rows=PR.map(x=>({...x.row,block_id:ids.get(x.block)||null}));
-    await Promise.all([put("p_weights",W),put("p_visits",V),put("p_periods",rows),put("p_notes",N),put("p_labs",L),bday?upd("p_pets",p.id,{birthday:bday}):null,...VU.map(([id,r])=>upd("p_visits",id,r))]);
+    await Promise.all([put("p_weights",W),put("p_visits",V),put("p_periods",rows),put("p_notes",N),put("p_labs",L),bday||pf?upd("p_pets",p.id,{...PF,...(bday?{birthday:bday}:{})}):null,...VU.map(([id,r])=>upd("p_visits",id,r))]);
     if(DC.length)await loadDocs(DC,d.docs);
     toast(`Загружено: ${total}, обновлено приёмов: ${VU.length}${left}`,6000);
   })());
@@ -908,8 +961,8 @@ async function loadDocs(list,all){
 function exportFile(){
   const p=P();if(!p)return;
   const pick=(rows,f)=>mine(rows).map(x=>Object.fromEntries(f.map(k=>[k,x[k]])));
-  const d={pet:{name:p.name,kind:p.kind,birthday:p.birthday,sex:p.sex,breed:p.breed,color:p.color,chip:p.chip,notes:p.notes},
-    weights:pick(S.weights,["day","kg","note"]),visits:pick(S.visits,["day","clinic","doctor","reason","done","prescribed","next_on","next_why","prep_days","vax_complex","vax_rabies","note"]),
+  const d={pet:{name:p.name,kind:p.kind,birthday:p.birthday,sex:p.sex,breed:p.breed,color:p.color,chip:p.chip,notes:p.notes,...Object.fromEntries(CARE.map(k=>[k,p[k]]))},
+    weights:pick(S.weights,["day","kg","note"]),visits:pick(S.visits,["day","clinic","kind","doctor","reason","done","prescribed","next_on","next_why","prep_days","vax_complex","vax_rabies","note"]),
     periods:mine(S.periods).map(x=>({...Object.fromEntries(["type","name","brand","reason","start_on","end_on","check_on","bought_on","note"].map(k=>[k,x[k]])),block:U().blockOf(x)?.name||null})),notes:pick(S.notes,["title","body","pinned"]),
     meds:pick(S.meds,["name","unit","amount","times","every_days","start_on","end_on","stopped_on","reason","note"]),
     schemes:pick(S.schemes,["name","steps","repeat_months","remind_days","prep_days"]),
@@ -961,7 +1014,7 @@ document.addEventListener("click",e=>{
   const d=b.dataset;
   if(d.act==="retry"){if(!b.disabled){b.disabled=true;b.textContent="Пробую…";setTimeout(load,600)}return}
   if(!S)return;
-  if(d.tab){tab=d.tab;ls.set("tab",tab);render();scrollTo(0,0);return}
+  if(d.tab){X().close(true);tab=d.tab;ls.set("tab",tab);render();scrollTo(0,0);return}
   if(d.pet){petId=d.pet;ls.set("pet",petId);render();return}
   if(d.wrange){wRange=d.wrange;ls.set("wrange",wRange);render();return}
   if(d.htab){hTab=d.htab;ls.set("htab",hTab);render();return}
@@ -1028,7 +1081,7 @@ async function unsentMark(){
   navigator.serviceWorker?.ready.then(r=>r.getNotifications({tag:"unsent"})).then(l=>l.forEach(n=>n.close())).catch(()=>{});
 }
 // для автотестов заглушки (test-mock.html?test): расчёты лекарств, дат и веса
-if(window.DB)window.PETS_T={S:()=>S,load,sb,course,medDays,addDays,addMonths,daysBetween,plural,n2,num,wFlags,H:H(),LB:LB(),D:D(),importData};
+if(window.DB)window.PETS_T={S:()=>S,load,sb,course,medDays,addDays,addMonths,daysBetween,plural,n2,num,wFlags,H:H(),LB:LB(),D:D(),X:X(),importData};
 })();
 
 // Версия на экране и сверка с сайтом (ревизия 22.11.2026). Номер — в version.js: каждая выкладка ставит новый
