@@ -1,4 +1,4 @@
-// Автотест supabase/009_care.sql: поля профиля (болезни, клиника, фото) и вид приёма.
+// Автотест supabase/009_care.sql (поля профиля: болезни, клиника, фото; вид приёма) и 011_given_before.sql.
 // Запуск: node tools/test_care_sql.mjs. Настоящую базу не трогает: Postgres в памяти.
 import fs from 'fs';
 import path from 'path';
@@ -8,7 +8,7 @@ import { buildSchema, readJournal } from '../../1. Общее/База/local.mjs
 const HERE = path.dirname(fileURLToPath(import.meta.url)), mine = 'Питомцы\\supabase\\009_care.sql';
 const sql = fs.readFileSync(path.join(HERE, '..', 'supabase', '009_care.sql'), 'utf8');
 const A = '00000000-0000-0000-0000-0000000000aa', B = '00000000-0000-0000-0000-0000000000bb';
-const db = await buildSchema(readJournal().filter(f => f !== mine));
+const db = await buildSchema(readJournal().filter(f => f !== mine && f !== 'Питомцы\\supabase\\011_given_before.sql'));
 const q = async (s, p) => (await db.query(s, p)).rows;
 let bad = 0, n = 0;
 const t = (name, ok, got) => { n++; if (!ok) bad++; console.log((ok ? 'ok   ' : 'ПЛОХО ') + name + (ok || got === undefined ? '' : ' — получилось: ' + JSON.stringify(got))); };
@@ -41,5 +41,16 @@ t('Другой вошедший профиля не видит', (await q(`sele
 await q(`update p_pets set allergy = 'x'`);
 await as(A);
 t('И не меняет', (await q(`select allergy a from p_pets`))[0].a === null);
+const med = (await q(`insert into p_meds(pet_id, name, times, start_on, end_on) values ($1, 'Л', '{09:00}', current_date - 7, current_date + 7) returning id`, [pet]))[0].id;
+const tasks = async () => JSON.stringify(await q(`select id, due_date, done_on, repeat_until from tasks order by id`));
+await db.exec('reset role');
+const sql11 = fs.readFileSync(path.join(HERE, '..', 'supabase', '011_given_before.sql'), 'utf8');
+await db.exec(sql11);
+await as(A);
+const t0 = await tasks();
+await q(`update p_meds set given_before = 5 where id = $1`, [med]);
+await db.exec('reset role'); await db.exec(sql11); await as(A);
+t('«Уже дала раньше» записано, задачи не изменились, повтор не стёр', (await q(`select given_before g from p_meds`))[0].g === 5 && await tasks() === t0 && t0 !== '[]');
+t('Отрицательное и пустое не берёт', await fails(`update p_meds set given_before = -1`) && await fails(`update p_meds set given_before = null`));
 console.log(bad ? `\nПЛОХО: ${bad} из ${n}` : `\nВсё прошло: ${n}`);
 process.exit(bad ? 1 : 0);

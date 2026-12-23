@@ -311,6 +311,46 @@ def c5(a):
     a.eq(lambda: base(a, DOSES, "Капли"), [[day(1), day()]], "После отказа — курс и доза в базе")
 
 
+def c15(a):
+    phone = a.p.viewport_size["width"] < 600
+    a.step("«Уже дала раньше» прибавляется к отметкам")
+    health(a, "pr")
+    card = a.p.locator(".card", has_text="Синулокс")
+    was = int(re.search(r"Дано (\d+) из 16", card.inner_text()).group(1))
+    marks = base(a, "[DB.tasks.length,DB.task_log.length]")
+    net(a, True)
+    a.click(card.locator("[data-med]"))
+    a.p.locator("#mb").fill("99")
+    a.click("#msave")
+    expect(a.p.locator(".toast"), "Больше курса — вопрос").to_contain_text("больше, чем приёмов")
+    a.p.locator("#mb").fill("5")
+    if phone:
+        fits(a, "Окно лекарства")
+    a.click("#msave")
+    expect(card, "Без связи видно сразу").to_contain_text(f"Дано {was + 5} из 16")
+    a.js("async()=>{NET.off=false;await OFF.sync()}")
+    net(a, False)
+    sent(a)
+    a.eq(base(a, "[DB.p_meds[0].given_before,DB.tasks.length,DB.task_log.length]"), [5, *marks], "В базе число, лишних задач и отметок нет")
+    a.step("правка курса число не стирает, 0 — убирает")
+    a.click(card.locator("[data-med]"))
+    a.eq(a.p.locator("#mb").input_value(), "5", "Число в окне")
+    a.p.locator("#mo").fill("после еды")
+    a.click("#msave")
+    expect(card, "Число осталось").to_contain_text(f"Дано {was + 5} из 16")
+    a.click(card.locator("[data-med]"))
+    a.p.locator("#mb").fill("0")
+    a.click("#msave")
+    expect(card, "Убрано").to_contain_text(f"Дано {was} из 16")
+    a.step("база без 011: поля нет, курс сохраняется")
+    a.js("()=>{window.OLD9=true;return PETS_T.load()}")
+    a.click(a.p.locator(".card", has_text="Синулокс").locator("[data-med]"))
+    a.eq(a.p.locator("#mb").count(), 0, "Поля нет")
+    a.p.locator("#mo").fill("старая база")
+    a.click("#msave")
+    a.eq(lambda: base(a, "DB.p_meds[0].note"), "старая база", "Курс сохранён")
+
+
 def c6(a):
     a.step("запись со связью, ответ потерялся")
     a.js("()=>{NET.lose=1}")
@@ -756,8 +796,10 @@ def c13(a):
             a.click(a.p.locator("#vk button", has_text="Анализы"))
         a.click(a.p.locator("#vk button", has_text=kind))
         a.eq(a.p.locator('#vk [aria-pressed="true"]').all_inner_texts(), [kind], "Выбран один вид")
-        a.click("#vsave")
-        expect(a.p.locator("#modalRoot .modal"), "Окно закрылось").to_have_count(0)
+        a.click("#vsave", click_count=2, delay=20)
+        a.p.wait_for_timeout(100)
+        expect(a.p.locator("#modalRoot .modal"), "Двойное «Сохранить» не открыло чужой приём").to_have_count(0)
+        a.eq(base(a, "DB.p_visits.filter(v=>v.reason==='Проба '+x).length", kind), 1, "Приём один")
         a.click("#sos")
         expect(a.p.locator(".bx.dr"), "Лечащий врач после «" + kind + "»").to_contain_text(who)
         a.click("[data-sheet=back]")
@@ -776,8 +818,9 @@ def c13(a):
     a.click("[data-sheet=sum]")
     fits(a, "Сводка")
     s = text(a, ".paper")
-    for w in ("Болезнь-3", "Нобивак Tricat Trio", "вне нормы", "Альбумин", "25–40", "140 (04.2025) → 200 (03.2026) → 175 (10.2026)", "УЗИ", "Без изменений"):
+    for w in ("Болезнь-3", "Нобивак Tricat Trio", "вне нормы", "Альбумин", "25–40", "140 (04.2025) → 200 (03.2026) → 175 (10.2026)", "УЗИ", "Без изменений", "Проба Приём"):
         a.eq(w in s, True, f"В сводке есть «{w}»")
+    a.eq("Проба УЗИ" in s, False, "УЗИ — не болезнь")
     a.eq("Глюкоза" in s, False, "Показателя в норме нет")
     with a.p.expect_download() as d:
         a.click("[data-sheet=sumsave]")
@@ -881,7 +924,8 @@ CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.htm
           ("Документы", c10, 375, 812, "/test"), ("Документы и анализы без связи", c11, 1200, 900, "/test"),
           ("Старая база и загрузка из файла", c12, 1200, 900, "/test"),
           ("Срочно, сводка, потерялся — телефон", c13, 375, 812, "/test"), ("Срочно, сводка, потерялся — ПК", c13, 1200, 900, "/test"),
-          ("Срочно, сводка, потерялся без связи", c14, 375, 812, "/test")]
+          ("Срочно, сводка, потерялся без связи", c14, 375, 812, "/test"),
+          ("Уже дала раньше", c15, 375, 812, "/test")]
 
 
 # ---------------- запуск ----------------

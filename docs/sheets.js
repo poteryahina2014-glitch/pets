@@ -19,6 +19,8 @@ const phones=s=>String(s||"").match(PHONE)||[];
 const tel=s=>{const d=s.replace(/\D/g,"");return "tel:"+(s.trim()[0]==="+"?"+"+d:d.length===10&&d[0]==="0"?"+38"+d:d)};
 const link=(s,cls)=>touch()?`<a class="tl ${cls||""}" href="${tel(s)}">${esc(s)}</a>`:`<span class="tl ${cls||""}">${esc(s)}</span>`;
 function withPhones(s){let h="",i=0;for(const m of String(s||"").matchAll(PHONE)){h+=esc(s.slice(i,m.index))+link(m[0]);i=m.index+m[0].length}return h+esc(String(s||"").slice(i))}
+// номера с подписями: «ночью (000) 111-22-33» → номер и «ночью»
+const phoneList=s=>String(s||"").split(/[\n,;]+/).flatMap(x=>{const p=phones(x),t=x.replace(PHONE," ").replace(/\s+/g," ").replace(/^[\s:–—-]+|[\s:–—-]+$/g,"");return p.map(n=>({n,t}))});
 // «иммунодефицит, лейкоз (из карточки)» → болезни по одной и пояснение отдельно
 function listOf(s){
   const m=/^([\s\S]*?)\s*(?:\(([^()]*)\))?\s*$/.exec(String(s||""));
@@ -29,14 +31,18 @@ const end=x=>x.stopped_on||x.end_on;
 const dose=x=>`${pills(+x.amount,x.unit||"")} ${plural((x.times||[]).length||1,"раз","раза","раз")} ${(x.every_days||1)===1?"в день":"в "+plural(x.every_days,"день","дня","дней")}`;
 // идёт сейчас: курс уже начался и не закончен; корм — без «по» или «по» впереди
 function takes(meds,periods,now){
-  return[...meds.filter(x=>x.start_on<=now&&(!end(x)||end(x)>=now)).sort((a,b)=>a.start_on.localeCompare(b.start_on)).map(x=>({n:x.name,d:dose(x),a:x.start_on,b:end(x)})),
+  return[...meds.filter(x=>x.start_on<=now&&(!end(x)||end(x)>=now)).sort((a,b)=>a.start_on.localeCompare(b.start_on)).map(x=>({n:x.name,d:dose(x),why:x.reason||"",a:x.start_on,b:end(x)})),
     ...periods.filter(x=>x.type==="food"&&(!x.start_on||x.start_on<=now)&&(!x.end_on||x.end_on>=now)).map(x=>({food:true,n:x.name,d:x.reason||"корм",a:x.start_on,b:x.end_on}))];
 }
 const when=x=>x.a&&x.b?fmt(x.a)+"–"+fmt(x.b):x.a?"с "+fmt(x.a):x.b?"до "+fmt(x.b):"";
 // вес за год: не больше n точек, первая и последняя — всегда
 function weights(list,now,n=4){
   const l=list.filter(w=>w.day<=now),y=l.filter(w=>w.day>=addDays(now,-365)),s=y.length?y:l.slice(-1);
-  return s.length<=n?s:Array.from({length:n},(_,i)=>s[Math.round(i*(s.length-1)/(n-1))]);
+  if(s.length<=n)return s;
+  // самый малый и самый большой — обязательно: иначе скачок не виден
+  const kg=s.map(w=>+w.kg),at=new Set([0,s.length-1,kg.indexOf(Math.min(...kg)),kg.indexOf(Math.max(...kg))]);
+  for(let i=1;i<n-1&&at.size<n;i++)at.add(Math.round(i*(s.length-1)/(n-1)));
+  return[...at].sort((a,b)=>a-b).map(i=>s[i]);
 }
 // последние бланки крови и мочи (моча — если сдана рядом, в пределах месяца): что вне нормы своего бланка
 function badLabs(labs,now){
@@ -51,10 +57,10 @@ function creat(labs){
   return l.filter(x=>x.u===l[l.length-1].u);
 }
 // чем болел: лечения и кастрация из «Истории»; служебные слова («назначение», «анализы») — не болезнь
-const DULL=/анализ|назначен|рекоменд|при[её]м|осмотр|контроль|узи|групп|кровь$/i;
+const DULL=/^(анализ|назначен|рекоменд|при[её]м|осмотр|контроль|узи|групп)|повторн|по анализ/i;
 function ills(visits,now){
   return c.H().events(visits,now).filter(e=>e.k==="tr"||e.k==="pl"&&/кастрац|стерилиз/i.test(e.t)).reverse().map(e=>{
-    const all=[...new Set(e.v.map(v=>v.reason||"").filter(Boolean))],real=all.filter(s=>!DULL.test(s)||s===e.v[0].reason&&!/^(анализ|назначен|при[её]м|повторн)/i.test(s));
+    const real=[...new Set(e.v.filter(v=>!["labs","uzi","vax"].includes(v.kind)).map(v=>v.reason||"").filter(s=>s&&!DULL.test(s)))];
     return{t:real.join("; ")||"анализы и лечение",w:my(e.a)===my(e.b)?my(e.a):my(e.a)+"–"+my(e.b)};
   });
 }
@@ -63,9 +69,9 @@ function ageOf(p){const[y,...m]=(p.birthday?c.age(p.birthday):"").split(/ (?=\d)
 /* ---------- «Срочно» ---------- */
 const box=(t,h,cls)=>`<section class="bx ${cls||""}"><h3>${t}</h3>${h}</section>`;
 function sos(){
-  const p=P(),t0=today(),S=c.S(),dr=doctor(mine(S.visits),t0),ph=phones(p.clinic_phone),ch=listOf(p.chronic),al=listOf(p.allergy),tk=takes(mine(S.meds),mine(S.periods),t0),w=wOf().filter(x=>x.day<=t0).pop(),a=ageOf(p);
+  const p=P(),t0=today(),S=c.S(),dr=doctor(mine(S.visits),t0),ph=phoneList(p.clinic_phone),ch=listOf(p.chronic),al=listOf(p.allergy),tk=takes(mine(S.meds),mine(S.periods),t0),w=wOf().filter(x=>x.day<=t0).pop(),a=ageOf(p);
   const list=x=>`<b class="bg">${x.items.map(i=>esc(cap(i))).join("<br>")}</b>${x.note?`<div class="meta">${esc(x.note)}</div>`:""}`;
-  const call=p.clinic||ph.length?`<section class="call"><div class="cn">📞 ${esc(p.clinic||"Клиника")}</div>${ph.map(x=>link(x,"num")).join("")}${p.clinic_info?`<small>${withPhones(p.clinic_info)}</small>`:""}</section>`
+  const call=p.clinic||ph.length?`<section class="call"><div class="cn">📞 ${esc(p.clinic||"Клиника")}</div>${ph.map(x=>(x.t?`<span class="nt">${esc(x.t)}</span>`:"")+link(x.n,"num")).join("")}${p.clinic_info?`<small>${withPhones(p.clinic_info)}</small>`:""}</section>`
     :`<button class="call" data-act="editpet"><span class="cn">📞 Записать клинику</span></button>`;
   const small=[w&&box("Вес",`<b class="bg">${n2(+w.kg)} кг</b><div class="meta">${fmt(w.day)}</div>`),a.y&&box("Возраст",`<b class="bg">${a.y}</b><div class="meta">${a.m}</div>`),p.blood&&box("Кровь",`<b class="bg">${esc(p.blood)}</b><div class="meta">группа</div>`)].filter(Boolean);
   return `<div class="g3s"><div class="st">${call}${dr?box("Лечащий врач",`<b class="bg">${esc(dr.doctor)}</b><div class="meta">последний приём ${fmt(dr.day)}${dr.clinic?", "+esc(dr.clinic):""}</div>`,"dr"):""}</div>
@@ -76,19 +82,19 @@ function sos(){
 /* ---------- «Сводка для врача» ---------- */
 function paper(){
   const p=P(),t0=today(),S=c.S(),vs=mine(S.visits),ch=listOf(p.chronic),al=listOf(p.allergy),tk=takes(mine(S.meds),mine(S.periods),t0),ws=weights(wOf(),t0),lb=badLabs(mine(S.labs),t0),cr=creat(mine(S.labs).filter(l=>l.day<=t0)),il=ills(vs,t0);
-  const us=vs.filter(v=>v.kind==="uzi"&&v.done&&v.day<=t0).sort(byNew)[0],vx=c.H().vaxDays(vs).filter(x=>x.day<=t0),last=vx[0],rest=[["a","комплексная"],["b","от бешенства"]].filter(([k])=>last&&!last[k].length).map(([k])=>vx.find(x=>x[k].length)).filter(Boolean);
+  const us=vs.filter(v=>v.kind==="uzi"&&(v.done||v.reason)&&v.day<=t0).sort(byNew)[0],vx=c.H().vaxDays(vs).filter(x=>x.day<=t0),last=vx[0],rest=[["a","комплексная"],["b","от бешенства"]].filter(([k])=>last&&!last[k].length).map(([k])=>vx.find(x=>x[k].length)).filter(Boolean);
   const h=(t,x)=>x?`<h4>${t}</h4><div>${x}</div>`:"";
   const line=x=>{const n=listOf(x);return n.items.length?`<b>${esc(cap(n.items.join(", ")))}</b>${n.note?` (${esc(n.note)})`:""}`:""};
   const year=(d,i,l)=>i===l.length-1||!i||l[i-1].day.slice(0,4)!==d.slice(0,4)?fmt(d):fmt(d).slice(0,5);
   const vaxText=x=>`${fmt(x.day)} — ${esc([...new Set([...x.a,...x.b])].join(", ")||"вакцина не записана")}`;
   const left=h("Хронические болезни",line(p.chronic))+h("Аллергия",line(p.allergy))
-    +h("Сейчас принимает",tk.map(x=>esc(x.food?`Корм ${x.n}${x.d&&x.d!=="корм"?` (${x.d})`:""}${when(x)?" "+when(x):""}`:[x.n,x.d,when(x)].filter(Boolean).join(", "))).join("<br>"))
+    +h("Сейчас принимает",tk.map(x=>esc(x.food?`Корм ${x.n}${x.d&&x.d!=="корм"?` (${x.d})`:""}${when(x)?" "+when(x):""}`:[x.n,x.d,when(x),x.why].filter(Boolean).join(", "))).join("<br>"))
     +h("Вес",ws.map((w,i)=>{const s=`${n2(+w.kg)}${!i||i===ws.length-1?" кг":""} (${year(w.day,i,ws)})`;return i===ws.length-1?`<b>${s}</b>`:s}).join(" → "))
     +h("Прививки",last?[last,...new Set(rest)].map(vaxText).join("<br>"):"")
     +h("Чем болел",il.map(x=>`${x.w} — ${esc(x.t)}`).join("<br>"));
   const right=(lb.day?`<h4>Анализы ${lb.days.map(fmt).join(" и ")}, вне нормы</h4>${lb.rows.length?`<table>${lb.rows.map(r=>`<tr><td>${esc(r.n)}</td><td class="r">${esc(r.v)}</td><td>${esc(r.norm)}</td></tr>`).join("")}</table>`:"<div>нет</div>"}`:"")
     +h("Креатинин по датам",cr.length>1?cr.map((x,i)=>{const s=`${n2(x.v)} (${my(x.day)})`;return i===cr.length-1?`<b>${s}</b>`:s}).join(" → "):"")
-    +(us?h("УЗИ "+fmt(us.day),esc(us.done)):"");
+    +(us?h("УЗИ "+fmt(us.day),esc(us.done||us.reason)):"");
   const head=[p.sex||c.KINDS[p.kind].name.toLowerCase(),p.breed,p.color,p.birthday&&fmt(p.birthday)+", "+c.age(p.birthday),p.blood&&"группа крови "+p.blood,p.chip&&!/^нет$/i.test(p.chip)&&"чип "+p.chip].filter(Boolean).map(esc).join(" · ");
   return `<div class="ph1"><b>${esc(p.name)}</b><span>${fmt(t0)}</span></div><div class="ph2">${head}</div><div class="pg"><div>${left}</div><div>${right}</div></div>`;
 }
@@ -174,7 +180,7 @@ async function draw(cv){
     const put=k=>g.drawImage(im,W/2-im.width*k/2,top+h/2-im.height*k/2,im.width*k,im.height*k);
     // фото целиком, по бокам — оно же размытое: голову и хвост не отрезает
     g.filter="blur(30px)";put(Math.max(W/im.width,h/im.height)*1.1);g.filter="none";put(Math.min(W/im.width,h/im.height));
-  }else{g.fillStyle="#000";g.font=`${Math.min(360,h*.6)}px ${F}`;g.fillText(P().kind==="bird"?"🦜":"🐈‍⬛",W/2,top+h/2+16)}
+  }else{g.fillStyle="#000";g.font=`${Math.min(360,h*.6)}px ${F}`;if(P().kind!=="bird")g.filter="grayscale(1) brightness(.35)";g.fillText(P().kind==="bird"?"🦜":"🐈‍⬛",W/2,top+h/2+16);g.filter="none"}
   g.restore();
   g.fillStyle="#1c2a25";g.textBaseline="alphabetic";let y=top+h;
   for(const r of rows){g.font=r.font;y+=r.gap+r.h;g.fillText(r.t,W/2,y-r.h*.24)}
@@ -183,7 +189,7 @@ async function draw(cv){
   cv.dataset.photo=im?"1":"0";
 }
 function lostHTML(){
-  const d=lostData(),f=(k,t)=>`<div class="fld"><label for="l-${k}">${t}</label><input id="l-${k}" data-lost="${k}" autocomplete="off" value="${esc(d[k])}"></div>`;
+  const d=lostData(),f=(k,t)=>`<div class="fld"><label for="l-${k}">${t}</label>${k==="marks"?`<textarea id="l-${k}" data-lost="${k}" rows="2">${esc(d[k])}</textarea>`:`<input id="l-${k}" data-lost="${k}" autocomplete="off" value="${esc(d[k])}">`}</div>`;
   return `<div class="lostg"><canvas id="lostcv" role="img" width="1080" height="1350"></canvas><div class="lostf"><div class="grid2">${f("name","Имя")}${f("look","Окрас и вид")}</div>${f("marks","Особые приметы")}<div class="grid2">${f("where","Где")}${f("when","Когда")}</div>${f("foot","Внизу картинки")}
     <button class="btn" id="lostph">🖼 Выбрать фото</button><input type="file" id="lostfile" accept="image/*" hidden></div></div>`;
 }
@@ -220,7 +226,7 @@ const ACT={
   lostcopy:()=>work(async()=>{
     await navigator.clipboard.write([new ClipboardItem({"image/png":(async()=>{const cv=document.createElement("canvas");await draw(cv);return toBlob(cv,"image/png")})()})]);
     toast("Картинка скопирована")}),
-  lostedit:()=>{const f=document.querySelector(".lostf");f.classList.toggle("on");if(f.classList.contains("on"))f.scrollIntoView({block:"start",behavior:"smooth"})},
+  lostedit:()=>{const f=document.querySelector(".lostf"),o=f.classList.toggle("on");document.querySelector("[data-sheet=lostedit]").textContent=o?"✓ Готово":"✎ Изменить";if(o)f.scrollIntoView({block:"start"});else scrollTo(0,0)},
 };
 // на компьютере — печать и копирование, на телефоне — отправить; лишнее прячет style.css (.pc, .mb)
 const BTN={sos:"",sum:`<button class="btn pc" data-sheet="print">Напечатать</button><button class="btn mb" data-sheet="sumsend">Отправить</button><button class="btn pri" data-sheet="sumsave">Сохранить файлом</button>`,
@@ -258,5 +264,5 @@ function show(main){
 document.addEventListener("input",e=>{const k=e.target.dataset&&e.target.dataset.lost;if(!k||!lost)return;lost[k]=e.target.value;(lost.touched||(lost.touched={}))[k]=1;draw(document.querySelector("#lostcv"))});
 document.addEventListener("change",e=>{if(e.target.dataset&&e.target.dataset.lost)keepLost()});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-sheet]");if(!b)return;const k=b.dataset.sheet;if(k==="back")close();else if(TITLE[k])open(k);else ACT[k]()});
-return{VISIT,on:()=>on,show,open,close,doctor,takes,phones,tel,listOf,dose,weights,badLabs,creat,ills,sumFile,lostFile,lines};
+return{VISIT,phoneList,on:()=>on,show,open,close,doctor,takes,phones,tel,listOf,dose,weights,badLabs,creat,ills,sumFile,lostFile,lines};
 };

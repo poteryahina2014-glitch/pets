@@ -228,7 +228,7 @@ const OFF_PETS = (() => {
     marks: { complete_task: 'complete', undo_last: 'undo' },
     defaults: {
       p_pets: { ord: 0, show_proc: false, chronic: null, allergy: null, blood: null, clinic: null, clinic_phone: null, clinic_info: null, look: null, marks: null, pic_id: null }, p_periods: { type: 'food' }, p_visits: { prep_days: 30 }, p_notes: { pinned: false },
-      p_meds: { unit: 'табл.', amount: 1, every_days: 1 }, p_schemes: { steps: [], remind_days: 7, prep_days: 30, ord: 0 }, p_blocks: { icon: '📦', ord: 0 },
+      p_meds: { unit: 'табл.', amount: 1, every_days: 1, given_before: 0 }, p_schemes: { steps: [], remind_days: 7, prep_days: 30, ord: 0 }, p_blocks: { icon: '📦', ord: 0 },
       p_labs: { kind: 'blood', rows: [], doc_ids: [] }, p_docs: { mime: 'image/jpeg', visit_ids: [], ord: 0 },
       tasks: { kind: 'task', position: 0, repeat_from: 'due', space: 'personal' },
     },
