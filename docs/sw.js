@@ -52,3 +52,38 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.match(e.request).then(r => r || (font ? Promise.race([web(), new Promise(ok => setTimeout(() => ok(Response.error()), WAIT_MS))]) : web())));
   }
 });
+
+// Связь вернулась (Background Sync, просит app.js — askSync). Отправляет само приложение, когда открыто на экране;
+// закрыто, а в очереди (IndexedDB offline.js) что-то осталось — напомнить. Образец — sw.js Задач.
+const UNSENT = 'unsent';
+const unsent = () => new Promise(ok => {
+  const r = indexedDB.open('pets-offline', 1);
+  r.onupgradeneeded = () => r.transaction.abort(); // очереди ещё не было — пустую не создавать, её заведёт offline.js
+  r.onerror = () => ok(0);
+  r.onsuccess = () => {
+    const db = r.result, c = db.transaction('q').objectStore('q').count();
+    c.onsuccess = () => { ok(c.result); db.close(); };
+    c.onerror = () => { ok(0); db.close(); };
+  };
+});
+async function tellUnsent(last, ms = 20000) {
+  if (!await unsent()) return;
+  await new Promise(ok => setTimeout(ok, ms)); // открытое приложение за это время отправит само
+  if (!await unsent()) return;
+  const open = (await self.clients.matchAll({ type: 'window' })).some(c => c.visibilityState === 'visible');
+  if (open) { if (last) return; throw new Error('приложение открыто, ещё не отправлено'); } // браузер спросит ещё раз позже
+  if (self.Notification && Notification.permission !== 'granted') return; // не разрешены — пометка есть в приложении
+  await self.registration.showNotification('Есть неотправленные записи о питомцах', {
+    body: 'Связь есть — открой Питомцев, и они отправятся.', tag: UNSENT, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png',
+  });
+}
+self.addEventListener('sync', e => { if (e.tag === UNSENT) e.waitUntil(tellUnsent(e.lastChance)); });
+
+// Нажатие на уведомление — открыть приложение (или переключиться на открытое).
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const w = list.find(c => c.url.startsWith(self.registration.scope));
+    return w ? w.focus() : self.clients.openWindow('./');
+  }));
+});

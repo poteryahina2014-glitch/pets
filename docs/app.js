@@ -71,7 +71,7 @@ async function fromDevice(){
 let running=null,again=false;
 function load(){
   if(running){again=true;return running}
-  running=(async()=>{let r;do{again=false;r=await loadOnce()}while(again&&user);return r})().finally(()=>{running=null});
+  running=(async()=>{let r;do{again=false;r=await loadOnce()}while(again&&user);return r})().finally(()=>{running=null;unsentMark()});
   return running;
 }
 async function loadOnce(){
@@ -807,17 +807,24 @@ const HELP=[
   ["Процедуры и лекарства","Вкладка скрыта, пока не нужна: включается в ⚙ галочкой, данные не теряются. Идёт курс лекарства — она видна сама. Лекарство: с какого числа и на сколько дней (или по какое число включительно), сколько за раз, сколько раз в день и раз в сколько дней. Приложение само считает дни, приёмы и сколько всего нужно. Каждый приём — задача с напоминанием в своё время; после последнего дня она закончится сама. «Закончить сегодня» — если врач отменил раньше. «Дано» считается по отметкам за последние 90 дней. Там же — другие схемы процедур, они работают как схема прививки."],
   ["Вес","Записываешь вес (можно в граммах: 4520). Зелёная полоса на графике — обычная зона, пунктир — обычный вес; зона и порог скачка меняются в профиле. Красная точка — вне зоны или скачок больше порога меньше чем за полтора месяца. Первый год (от дня рождения) — рост: серые точки без предупреждений. Резкий скачок или дату в будущем приложение переспросит до записи. Если в «Задачах» есть задача «Взвесить…», она отметится сама."],
   ["Что используем","Корм, наполнитель и свои блоки («＋ Создать блок», ✎ — переименовать или удалить пустой). У записи — картинка, бренд, даты «с … по …» («по» пусто — значит сейчас), когда куплено, заметка. Перенести в другой блок — поле «Блок». Новый корм или наполнитель закрывает прежний днём раньше; в своих блоках несколько средств живут рядом. «Проверить до» — у корма, назначенного на срок: за неделю придёт задача спросить врача. Корм закончили или сменили раньше — несделанная задача сама уйдёт из «Задач», об этом предупредит строка в окне."],
-  ["Без интернета","Приложение открывается и без связи — с тем, что загрузилось в последний раз. Записывать вес, корм, лекарства, приёмы, заметки, начинать курс или круг схемы и отмечать дозы и процедуры можно как обычно: всё хранится на устройстве, внизу видно «Нет связи · отправлю позже: N». Связь вернулась — уйдёт само, по одному разу; день отметки — когда ты её поставила, а не когда она дошла. Исправила одно и то же на двух устройствах — останется более новое. Пуши от новых записей придут, когда они отправятся. Документы сохраняются на устройстве и открываются без связи (если в телефоне включена экономия трафика — только те, что уже открывала). Только с интернетом: добавить или удалить документ, загрузить из файла, удалить профиль, выйти."],
+  ["Без интернета","Приложение открывается и без связи — с тем, что загрузилось в последний раз. Записывать вес, корм, лекарства, приёмы, заметки, начинать курс или круг схемы и отмечать дозы и процедуры можно как обычно: всё хранится на устройстве, внизу видно «Нет связи · отправлю позже: N». Связь вернулась — уйдёт само, по одному разу; если приложение закрыто — придёт уведомление «Есть неотправленные записи о питомцах», открой его (разрешить: ⚙ → «Напоминать о неотправленном»); день отметки — когда ты её поставила, а не когда она дошла. Исправила одно и то же на двух устройствах — останется более новое. Пуши от новых записей придут, когда они отправятся. Документы сохраняются на устройстве и открываются без связи (если в телефоне включена экономия трафика — только те, что уже открывала). Только с интернетом: добавить или удалить документ, загрузить из файла, удалить профиль, выйти."],
   ["Ошибки","Если что-то сломалось, программа сама записывает это на устройство: «Ошибки: N» внизу этой справки. Там время и место сбоя, отказы базы и когда не было связи. «Скопировать» — и прислать Claude. Данных питомца, почты и паролей в журнале нет. Хранится 30 последних ошибок за 30 дней, у каждого устройства свои; одинаковые складываются в одну строку «×2». Программа не открылась совсем — внизу пустого экрана появится полоска «Программа не запустилась» с той же кнопкой."],
   ["Версия","Номер версии — внизу этой справки (дата и время выкладки). Если приложение давно открыто, а на сайте вышла новая версия, вверху появится «Есть новая версия» — нажми «Обновить»."],
 ];
 function openHelp(){openModal(`<h2>Справка</h2><div class="help">${HELP.map(([t,x])=>`<details><summary>${t}</summary><p>${x}</p></details>`).join("")}</div>
   <div class="mact"><span class="left ver">${verText()}</span>${window.ERRLOG?ERRLOG.button():""}<button class="btn" data-close>Закрыть</button></div>`,m=>m.classList.add("fixed"))}
+// ⚙ → «Напоминать о неотправленном»: разрешение спрашивает только кнопка; браузер так не умеет — строки нет
+function tellState(){const p=Notification.permission;
+  return p==="granted"?'<span class="meta">✓ Включено</span>':p==="denied"?'<span class="meta">Уведомления запрещены на этом устройстве</span>':'<button class="btn" id="tellOn">🔔 Разрешить</button>'}
+function tellRow(){return "Notification" in window&&"SyncManager" in window&&"serviceWorker" in navigator
+  ?`<div class="fld"><span class="lb">Напоминать о неотправленном</span><div id="tell" style="min-height:44px;display:flex;align-items:center">${tellState()}</div></div>`:""}
+function tellWire(m){const b=m.querySelector("#tellOn");if(b)b.onclick=async()=>{await Notification.requestPermission();m.querySelector("#tell").innerHTML=tellState();tellWire(m)}}
 function openGear(){openModal(`<h2>Настройки</h2>
   <p class="meta" style="margin:0">${esc(user.email||"")}</p>
   <div class="btns"><button class="btn" id="imp">📁 Загрузить из файла</button><button class="btn" id="exp">💾 Скачать копию</button></div>
   <input type="file" id="impf" accept=".json,application/json" hidden>
   ${P()?`<label class="optl"><input type="checkbox" id="shp"${P().show_proc?" checked":""}> Процедуры и лекарства</label>`:""}
+  ${tellRow()}
   <div class="mact"><button class="btn left danger" id="out">Выйти</button><button class="btn" data-close>Закрыть</button></div>`,m=>{
   m.querySelector("#out").onclick=async()=>{
     if(noNet())return;
@@ -825,6 +832,7 @@ function openGear(){openModal(`<h2>Настройки</h2>
     if(n&&!confirm(`Не отправлено изменений: ${n}. Они останутся на этом устройстве до следующего входа. Выйти?`))return;
     closeModal();sb.auth.signOut();
   };
+  tellWire(m);
   m.querySelector("#exp").onclick=exportFile;
   const shp=m.querySelector("#shp");if(shp)shp.onchange=()=>save(upd("p_pets",P().id,{show_proc:shp.checked}),shp.checked?"Вкладка в «Здоровье» включена":procShown()?"Вкладка скроется, когда закончится курс":"Вкладка скрыта");
   const f=m.querySelector("#impf");
@@ -1007,6 +1015,18 @@ document.addEventListener("mouseover",e=>{const b=e.target.closest("[aria-label]
 if(OFF.savedUser())setUser(OFF.savedUser());   // не ждать, пока supabase полминуты пробует обновить вход без связи
 navigator.storage?.persist?.().catch(()=>{});   // просьба браузеру не чистить данные приложения
 if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="127.0.0.1"))navigator.serviceWorker.register("sw.js").catch(e=>console.error(e));
+// Закрыли раньше, чем всё ушло: браузер разбудит sw.js, когда есть связь, и придёт уведомление (sw.js, tellUnsent).
+// Не умеет браузер (не Chrome) — остаётся пометка «Нет связи · отправлю позже».
+function askSync(){navigator.serviceWorker?.ready.then(r=>r.sync?.register("unsent")).catch(()=>{})}
+addEventListener("offline",askSync);
+// связь есть, а пометка всё равно висит — база отказала в записи: открыть приложение не поможет, не напоминать
+document.addEventListener("visibilitychange",async()=>{if(document.hidden&&(OFF.off||(await OFF.count().catch(()=>0)&&!document.getElementById("net-chip"))))askSync()});
+// после загрузки: нет связи — попросить; всё ушло — напоминание убрать
+async function unsentMark(){
+  if(OFF.off)return askSync();
+  if(await OFF.count().catch(()=>1))return;
+  navigator.serviceWorker?.ready.then(r=>r.getNotifications({tag:"unsent"})).then(l=>l.forEach(n=>n.close())).catch(()=>{});
+}
 // для автотестов заглушки (test-mock.html?test): расчёты лекарств, дат и веса
 if(window.DB)window.PETS_T={S:()=>S,load,sb,course,medDays,addDays,addMonths,daysBetween,plural,n2,num,wFlags,H:H(),LB:LB(),D:D(),importData};
 })();

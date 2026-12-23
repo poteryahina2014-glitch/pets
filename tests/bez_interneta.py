@@ -130,6 +130,13 @@ def seen(p):
     return w == 1 and p.locator("#main .row.done", has_text="Была").count() == 1
 
 
+def asked(p):
+    """приложение свернули или закрыли: попросило ли оно браузер разбудить sw.js"""
+    return p.evaluate("""async()=>{const t=[];SyncManager.prototype.register=async x=>{t.push(x)};
+        Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'));
+        await new Promise(r=>setTimeout(r,500));delete document.hidden;return t.join()}""")
+
+
 def main():
     day = time.strftime("%Y-%m-%d")
     pet = str(uuid.uuid4())
@@ -183,6 +190,19 @@ def main():
         expect(p.locator("#net-chip")).to_contain_text("отправлю позже: 2")
         ok(seen(p), "закрыли и открыли: новый вес и отметка на месте")
 
+        # напоминание: приложение закрыто, очередь не пуста (sw.js, tellUnsent)
+        ok(asked(p) == "unsent", "без связи свернули: попросило напомнить")
+        p.close()
+        sw = ctx.service_workers[-1]
+        sw.evaluate("async()=>{self.told=[];self.registration.showNotification=async(t,o)=>{told.push(t+'|'+o.tag)};self.perm='denied';Object.defineProperty(Notification,'permission',{get:()=>perm,configurable:true});await tellUnsent(false,50)}")
+        ok(sw.evaluate("()=>told.length") == 0, "уведомления не разрешены: тихо")
+        ok(sw.evaluate("async()=>{perm='granted';await tellUnsent(false,50);return told}") == ["Есть неотправленные записи о питомцах|unsent"], "приложение закрыто, записи ждут: уведомление")
+        p = ctx.new_page()
+        p.goto(url)
+        expect(p.locator("#net-chip")).to_contain_text("отправлю позже: 2")
+        p.bring_to_front()
+        ok(sw.evaluate("async()=>{told=[];try{await tellUnsent(false,50);return 'тихо'}catch(e){return told.length?'уведомление':'позже'}}") == "позже", "приложение открыто: без уведомления, спросим позже")
+
         SEEN.clear()
         base, _ = up(Base, bp)
         site, _ = up(functools.partial(Site, directory=DOCS), sp)
@@ -191,6 +211,15 @@ def main():
         got = [r for r in DB["p_weights"] if r["kg"] == 4.6]
         ok(len(got) == 1 and len(DB["task_log"]) == 1 and DB["tasks"][0]["done_on"] == day, "серверы включены: само отправилось, по одному разу")
         ok(not any(k == "Bearer " + KEY for _, _, k in SEEN), "в базу ходили только после обновления входа")
+        ok(sw.evaluate("async()=>{told=[];await tellUnsent(false,50);return told.length}") == 0 and asked(p) == "", "всё отправлено: не просит и не напоминает")
+        # связь есть, но запись ещё в пути, а приложение уже закрывают
+        p.route(Site.base + "/**", lambda r: r.continue_() if r.request.method in ("GET", "HEAD", "OPTIONS") else None)
+        p.click('.tabs [data-tab="weight"]')
+        p.click("[data-act=newweight]")
+        p.fill("#wk", "4,7")
+        p.click("#wsave")
+        p.wait_for_timeout(300)
+        ok(asked(p) == "unsent", "связь есть, запись не успела уйти: попросило напомнить")
 
         HANG.set()
         p.close()
