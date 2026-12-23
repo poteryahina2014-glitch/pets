@@ -550,13 +550,45 @@ function vaxStepFor(day){
   }
   return null;
 }
+// врачи из прошлых приёмов, недавние первыми: подсказка по первым буквам
+const doctors=()=>[...new Set(mine(S.visits).sort((a,b)=>b.day.localeCompare(a.day)).map(v=>(v.doctor||"").trim()).filter(Boolean))];
+const doctorField=v=>ready()?`<div class="fld"><label for="vdr">Врач</label><input id="vdr" list="docs-names" autocomplete="off" value="${esc(v||"")}"><datalist id="docs-names">${doctors().map(n=>`<option value="${esc(n)}">`).join("")}</datalist></div>`:"";
+function saveVisit(x,row){
+  // прививку записали впервые — шаг «Прививка» идущего круга схемы отмечается тем же днём
+  const st=hasVax(row)&&!(x&&hasVax(x))?vaxStepFor(row.day):null,t=st&&S.tasks.find(k=>k.id===st.task_id);
+  closeModal();save((async()=>{await (x?upd("p_visits",x.id,row):ins("p_visits",{...row,pet_id:P().id}));
+    if(st)await (t?wr(sb.rpc("complete_task",{p_task:t.id,p_done_on:row.day})):upd("p_steps",st.id,{done_on:row.day}))})(),
+    (row.next_on?"Сохранено — следующий приём в «Задачах»":"Сохранено")+(st?" · шаг «"+st.title+"» отмечен":""));
+}
+// новая прививка — короткое окно, вакцины — с прошлого раза; записанная открывается обычным окном приёма
+function vaxModal(){
+  const vs=mine(S.visits).sort((a,b)=>b.day.localeCompare(a.day)),was=k=>vs.find(v=>v[k])?.[k]||"";
+  openModal(`<h2>Прививка</h2>
+    <div class="grid2"><div class="fld"><label for="vd">Дата</label><input id="vd" type="date" value="${today()}"></div>
+      <div class="fld"><label for="vc">Клиника</label><input id="vc" value="${esc(vs[0]?.clinic||"")}"></div></div>
+    ${doctorField("")}
+    <div class="fld"><label for="vxc">Комплексная</label><input id="vxc" value="${esc(was("vax_complex"))}"></div>
+    <div class="fld"><label for="vxr">От бешенства</label><input id="vxr" value="${esc(was("vax_rabies"))}"></div>
+    <div class="fld"><label for="vo">Заметка</label><input id="vo"></div>
+    <div class="mact"><button class="btn" data-close>Отмена</button><button class="btn pri" id="vsave">Сохранить</button></div>`,m=>{
+    m.classList.add("fixed");
+    const v=id=>m.querySelector(id).value.trim()||null;
+    m.querySelector("#vsave").onclick=()=>{
+      const a=v("#vxc"),b=v("#vxr");
+      if(!a&&!b){toast("Впиши вакцину: комплексную или от бешенства",4000);m.querySelector("#vxc").focus();return}
+      const row={day:v("#vd")||today(),clinic:v("#vc"),reason:a&&b?"Прививки: комплексная и бешенство":a?"Прививка: комплексная":"Прививка: бешенство",vax_complex:a,vax_rabies:b,note:v("#vo"),prep_days:30};
+      if(ready())row.doctor=v("#vdr");
+      saveVisit(null,row);
+    };
+  });
+}
 function visitModal(x,pre){
   const last=mine(S.visits).sort((a,b)=>b.day.localeCompare(a.day))[0];
   const e=x||{day:today(),clinic:last?.clinic||"",reason:"",done:"",prescribed:"",next_on:"",next_why:"",note:"",prep_days:30,...pre};
   openModal(`<h2>${x?"Приём":"Новый приём"}</h2>
     <div class="grid2"><div class="fld"><label for="vd">Дата</label><input id="vd" type="date" value="${e.day}"></div>
       <div class="fld"><label for="vc">Клиника</label><input id="vc" value="${esc(e.clinic||"")}"></div></div>
-    ${ready()?`<div class="fld"><label for="vdr">Врач</label><input id="vdr" value="${esc(e.doctor||"")}"></div>`:""}
+    ${doctorField(e.doctor)}
     <div class="fld"><label for="vr">Зачем пришли</label><input id="vr" value="${esc(e.reason||"")}" placeholder="Прививка, анализ крови…"></div>
     <div class="fld"><label for="vdn">Что сделали по факту</label><textarea id="vdn">${esc(e.done||"")}</textarea></div>
     <div class="fld"><label for="vp">Что назначили</label><textarea id="vp">${esc(e.prescribed||"")}</textarea></div>
@@ -576,12 +608,9 @@ function visitModal(x,pre){
     m.querySelector("#vsave").onclick=()=>{
       if(v("#vn")&&v("#vn")<(v("#vd")||today())&&v("#vn")!==(x&&x.next_on)){toast("Следующий приём — раньше самого приёма, проверь дату",5000);m.querySelector("#vn").focus();return}
       const row={day:v("#vd")||today(),clinic:v("#vc"),reason:v("#vr"),done:v("#vdn"),prescribed:v("#vp"),next_on:v("#vn"),next_why:v("#vw"),note:v("#vo"),vax_complex:v("#vxc"),vax_rabies:v("#vxr"),prep_days:prepDays(m.querySelector("#vpd").value)};
+      if(!["reason","done","prescribed","next_on","next_why","note","vax_complex","vax_rabies"].some(k=>row[k])){toast("Приём пустой: впиши хотя бы, зачем пришли",4000);m.querySelector("#vr").focus();return}
       if(ready())row.doctor=v("#vdr");
-      // прививку записали впервые — шаг «Прививка» идущего круга схемы отмечается тем же днём
-      const st=hasVax(row)&&!(x&&hasVax(x))?vaxStepFor(row.day):null,t=st&&S.tasks.find(k=>k.id===st.task_id);
-      closeModal();save((async()=>{await (x?upd("p_visits",x.id,row):ins("p_visits",{...row,pet_id:P().id}));
-        if(st)await (t?wr(sb.rpc("complete_task",{p_task:t.id,p_done_on:row.day})):upd("p_steps",st.id,{done_on:row.day}))})(),
-        (row.next_on?"Сохранено — следующий приём в «Задачах»":"Сохранено")+(st?" · шаг «"+st.title+"» отмечен":""));
+      saveVisit(x,row);
     };
   });
 }
@@ -772,8 +801,8 @@ const HELP=[
   ["Задача «Записаться»","За 30 дней до следующего приёма или до прививки в «Задачах» появляется «Записаться: …» и висит, пока не отметишь. На сам день — своя задача. Сколько дней — поле «Записаться за, дней» у приёма и у схемы; пусто — не нужна. Если до срока уже меньше, задача не создаётся."],
   ["Ветклиника","Дневник приёмов по годам: зачем пришли, что сделали по факту, что назначили. Щелчок по строке — открыть. Поиск находит слово в любом поле приёма: диагноз, лекарство, врач, клиника, дата. «Следующий приём» сразу становится задачей; «через полгода» и другие кнопки считают от даты приёма. В скобках после лекарства — от чего его обычно применяют, это не диагноз."],
   ["Документы","Под приёмом — «📄 Документ» (или сколько их): откроется на весь экран, ‹ › — листать, нажатие на лист — крупнее, ✎ — название или удалить, ＋ — добавить ещё. «＋ документ» — под приёмом, где документа нет: фото или PDF до 10 МБ, фото само уменьшится. Один лист бывает у нескольких приёмов: «Убрать отсюда» убирает его только у этого. Удалила приём — его документы остаются, кнопка «Документы без приёма» под списком. Документы закрыты: открываются только под твоим входом."],
-  ["Прививки","Все прививки по датам: комплексная и от бешенства за один день — одна строка. «Прошло с прошлой» — сколько времени между датами; больше 12 месяцев — строка жёлтая. Сверху — сколько прошло с последней. Это те же приёмы ветклиники: прививка записана в приёме, поэтому ничего не задваивается. Ниже — схема подготовки: цепочка шагов, например: от блох → через 5 дней от глистов → через 10 дней прививка (интервалы — как скажет врач). «Начать» — каждому шагу появляется задача. Отметила шаг позже или раньше (по кружку или названию) — сроки следующих сдвигаются сами. Шаг перенесли (например, клиника перенесла анализ) — щёлкни по шагу → «Перенести на…»: задача в «Задачах» переедет, следующие шаги посчитаются от новой даты. Сдвинула начало — сдвинутся несделанные. После последнего шага новый круг ставится сам через заданное число месяцев. Изменения схемы касаются новых кругов. Записала прививку в приёме — шаг «Прививка» идущего круга отмечается сам, тем же днём."],
-  ["Анализ крови и мочи","Каждый столбец — один бланк, норма — та, что напечатана в нём. Красное — вне нормы своего бланка. Стрелка — больше или меньше, чем в прошлый раз: зелёная — ближе к норме, красная — дальше от неё; серая — в норме, или норма в бланке другая (другая клиника), и сравнивать нечестно. Это только цифры, не диагноз. Нажми на дату — откроется бланк; на клинику под датой — изменить. «＋ Анализ»: показатели и норма подставляются из прошлого бланка той же клиники, лишние оставь пустыми. Анализ без показателей попадает в список «Бланков нет на руках»."],
+  ["Прививки","Все прививки по датам: комплексная и от бешенства за один день — одна строка. «Прошло с прошлой» — сколько времени между датами; больше 12 месяцев — строка жёлтая. Сверху — сколько прошло с последней. «＋ Прививка» подставляет вакцины с прошлого раза: сделали другую — впиши её, сделали одну — вторую сотри. Это те же приёмы ветклиники: прививка записана в приёме, поэтому ничего не задваивается. Ниже — схема подготовки: цепочка шагов, например: от блох → через 5 дней от глистов → через 10 дней прививка (интервалы — как скажет врач). «Начать» — каждому шагу появляется задача. Отметила шаг позже или раньше (по кружку или названию) — сроки следующих сдвигаются сами. Шаг перенесли (например, клиника перенесла анализ) — щёлкни по шагу → «Перенести на…»: задача в «Задачах» переедет, следующие шаги посчитаются от новой даты. Сдвинула начало — сдвинутся несделанные. После последнего шага новый круг ставится сам через заданное число месяцев. Изменения схемы касаются новых кругов. Записала прививку в приёме — шаг «Прививка» идущего круга отмечается сам, тем же днём."],
+  ["Анализ крови и мочи","Каждый столбец — один бланк, норма — та, что напечатана в нём. Красное — вне нормы своего бланка. Стрелка — больше или меньше, чем в прошлый раз: зелёная — ближе к норме, красная — дальше от неё; серая — в норме, или норма в бланке другая (другая клиника), и сравнивать нечестно. Это только цифры, не диагноз. Нажми на дату — откроется бланк; ✎ под датой — изменить. «＋ Анализ»: показатели и норма подставляются из прошлого бланка той же клиники, лишние оставь пустыми. Анализ без показателей попадает в список «Без результатов»; пустой сохраняется вторым нажатием. Результаты словами («+++», «1–5») тоже краснеют, если норма бланка их не допускает; непонятное слово остаётся без цвета."],
   ["История","Жизнь по годам, собирается сама из приёмов. Зелёная полоса — плановое: прививки, кастрация, одиночный анализ. Красная — лечение: приёмы с перерывом до 40 дней считаются одним. Зелёная строка — три месяца и больше без приёмов; это значит только, что записей нет. Нажми на строку — откроется первый её приём в «Ветклинике»."],
   ["Процедуры и лекарства","Вкладка скрыта, пока не нужна: включается в ⚙ галочкой, данные не теряются. Идёт курс лекарства — она видна сама. Лекарство: с какого числа и на сколько дней (или по какое число включительно), сколько за раз, сколько раз в день и раз в сколько дней. Приложение само считает дни, приёмы и сколько всего нужно. Каждый приём — задача с напоминанием в своё время; после последнего дня она закончится сама. «Закончить сегодня» — если врач отменил раньше. «Дано» считается по отметкам за последние 90 дней. Там же — другие схемы процедур, они работают как схема прививки."],
   ["Вес","Записываешь вес (можно в граммах: 4520). Зелёная полоса на графике — обычная зона, пунктир — обычный вес; зона и порог скачка меняются в профиле. Красная точка — вне зоны или скачок больше порога меньше чем за полтора месяца. Первый год (от дня рождения) — рост: серые точки без предупреждений. Резкий скачок или дату в будущем приложение переспросит до записи. Если в «Задачах» есть задача «Взвесить…», она отметится сама."],
@@ -891,7 +920,7 @@ function openModal(html,init){
   const ov=root.firstChild,m=ov.firstChild;
   // набрала что-то — щелчок мимо окна его не закрывает (терялся текст), Esc спрашивает
   m.addEventListener("input",()=>m.dataset.dirty="1");
-  ov.addEventListener("click",e=>{if(e.target.closest("[data-close]")||(e.target===ov&&!m.dataset.dirty))closeModal()});
+  ov.addEventListener("click",e=>{if(e.target.closest("[data-close]")||(e.target===ov&&!m.dataset.dirty))cancelModal(m)});
   document.addEventListener("keydown",escClose);
   init&&init(m);fitModal(m);return m;
 }
@@ -907,8 +936,10 @@ function escClose(e){
   if(e.key!=="Escape")return;
   const m=$("#modalRoot .modal");
   if(m&&m.dataset.dirty&&!confirm("Закрыть без сохранения?"))return;
-  closeModal();
+  cancelModal(m);
 }
+// закрыли, не сохраняя: окно может вернуть туда, откуда его открыли (m.onCancel)
+function cancelModal(m){closeModal();if(m&&m.onCancel)m.onCancel()}
 function closeModal(){$("#modalRoot").innerHTML="";document.removeEventListener("keydown",escClose)}
 // второе нажатие — не раньше 0,8 с: двойной щелчок по «Удалить» удалял сразу
 function armDelete(btn,text,fn){btn.onclick=()=>{if(btn.dataset.armed){if(Date.now()-btn.dataset.armed>800)fn();return}btn.dataset.armed=Date.now();btn.textContent=text;btn.classList.add("armed")}}
@@ -959,7 +990,7 @@ document.addEventListener("click",e=>{
     case"newtask":return taskModal(null);
     case"newscheme":return schemeModal(null);
     case"newvaxscheme":return schemeModal(null,true);
-    case"newvax":return visitModal(null,{reason:"Прививка"});
+    case"newvax":return vaxModal();
     case"newblock":return U().blockModal(null);
     case"newmed":return medModal(null);
     case"newvisit":return visitModal(null);

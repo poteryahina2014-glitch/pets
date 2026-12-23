@@ -176,7 +176,7 @@ details.past[open]>summary{margin-bottom:8px}
 .help summary{cursor:pointer;font-weight:600}
 .help p{margin:6px 0 0;color:var(--muted);font-size:14px}
 
-.toast{position:fixed;pointer-events:none;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:99px;font-weight:600;font-size:14px;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}
+.toast{position:fixed;pointer-events:none;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom,0px));z-index:50;background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:99px;font-weight:600;font-size:14px;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}
 /* нет связи (offline.js): пометка поверх низа страницы, ничего не сдвигает; сообщения — над ней */
 #net-chip{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:6;height:26px;padding:0 12px;border-radius:13px;border:1px solid var(--warn);background:var(--warn-bg);color:var(--warn-ink);font-size:12.5px;font-weight:600;line-height:24px;white-space:nowrap;box-shadow:var(--shadow)}
 body:has(#net-chip) .toast{bottom:calc(42px + env(safe-area-inset-bottom,0px))}
@@ -289,7 +289,7 @@ mark{background:#ffe08a;color:#3a2c00;border-radius:3px}
 .ev.tr{border-left-color:var(--danger)}.ev.pl{border-left-color:var(--accent)}
 .ev.q{color:var(--ok);background:var(--ok-bg);font-weight:600;grid-template-columns:36px 1fr;padding-block:6px}.ev.q .ic{background:none;height:24px}
 .lab .le{display:block;margin-left:auto;border:0;background:none;padding:2px 0 0;font-weight:500;font-size:11.5px;color:var(--muted)}.lab .le:hover{color:var(--accent)}.lab .le i{font-style:normal}
-@media (max-width:760px){.lab .le{font-size:10.5px}.lab .le i{display:none}}
+@media (max-width:760px){.lab .le{font-size:10.5px}.lab .le i{display:block;font-size:17px;line-height:1.35;color:var(--accent)}}
 .vx[data-visit]{cursor:pointer}.vx[data-visit]:hover{background:var(--surface-2)}.vx.w:hover{background:var(--warn-bg)}
 .miss{cursor:pointer}.miss:hover{background:var(--surface-2)}.miss b{font-variant-numeric:tabular-nums}
 @media (max-width:760px){.dv .t{gap:6px;padding:8px}.dv .t span{font-size:12.5px;line-height:1.2}.dv button{min-width:38px}}

@@ -70,7 +70,7 @@ function view(list,i,from){
   go=n=>{if(list[i+n])view(list,i+n,from)};
   document.addEventListener("keydown",keys);
   el.querySelector("[data-x]").onclick=shut;
-  el.querySelector("[data-e]").onclick=()=>{shut();edit(d,from)};
+  el.querySelector("[data-e]").onclick=()=>{shut();edit(d,from,()=>{const l=list.map(o=>c.S().docs.find(n=>n.id===o.id)).filter(Boolean);view(l,Math.max(0,l.findIndex(o=>o.id===d.id)),from)})};
   const a=el.querySelector("[data-a]");if(a)a.onclick=()=>{shut();add(from)};
   el.querySelectorAll("[data-n]").forEach(b=>b.onclick=()=>go(+b.dataset.n));
   const im=el.querySelector(".im");
@@ -148,12 +148,14 @@ function ask(list,from){
     };
   });
 }
-function edit(d,from){
+// again — снова открыть тот же документ: после «Отмена» и «Сохранить» возвращаемся к нему
+function edit(d,from,again){
   const x=from.visit||from.lab,here=from.lab?[x.id]:from.ids||(x?[x.id]:[]),shared=places(d,here)>0;
   openModal(`<h2>Документ</h2>
     <div class="fld"><label for="dt">Название</label><input id="dt" value="${esc(d.title)}"></div>
     <div class="mact"><button class="btn danger left" id="ddel">${shared&&x?"Убрать отсюда":"Удалить"}</button><button class="btn" data-close>Отмена</button><button class="btn pri" id="dsave">Сохранить</button></div>`,m=>{
-    m.querySelector("#dsave").onclick=()=>{const title=m.querySelector("#dt").value.trim();if(!title)return m.querySelector("#dt").focus();closeModal();save(upd("p_docs",d.id,{title}),"Сохранено")};
+    m.onCancel=again;
+    m.querySelector("#dsave").onclick=()=>{const title=m.querySelector("#dt").value.trim();if(!title)return m.querySelector("#dt").focus();closeModal();save(upd("p_docs",d.id,{title}),"Сохранено").then(()=>{if(!document.querySelector(".modal,.dv"))again()})};
     armDelete(m.querySelector("#ddel"),shared&&x?"Точно убрать?":"Удалить документ?",()=>{
       if(shared&&x){closeModal();return save(from.lab?upd("p_labs",x.id,{doc_ids:(x.doc_ids||[]).filter(i=>i!==d.id)}):upd("p_docs",d.id,{visit_ids:(d.visit_ids||[]).filter(i=>!here.includes(i))}),"Убрано")}
       if(noNet())return;

@@ -18,6 +18,20 @@ function dist(v,r){
   const w=(has(r.lo)&&has(r.hi)?r.hi-r.lo:0)||Math.abs(has(r.hi)?r.hi:r.lo)||1;
   return has(r.hi)&&v>r.hi?(v-r.hi)/w:has(r.lo)&&v<r.lo?(r.lo-v)/w:0;
 }
+// результат словами: true — вне нормы, false — в норме, null — сказать нельзя (нормы нет или слово непонятное: «В работе»)
+function textOut(s,r){
+  if(!has(r.lo)&&!has(r.hi))return null;
+  s=String(s).trim().replace(/,/g,".");
+  const above=n=>has(r.hi)&&n>r.hi,below=n=>has(r.lo)&&n<r.lo;let m;
+  if(/^(\++|\d\s*\+)$/.test(s))return has(r.hi)&&+r.hi===0?true:null;                       // «+++» при норме 0
+  if(m=/^(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)$/.exec(s))return below(+m[1])||above(+m[2]);   // «1–5»: хоть один край за нормой
+  if(m=/^([<>≤≥])\s*(\d+(?:\.\d+)?)$/.exec(s)){                                             // «>500»: весь промежуток за нормой
+    const n=+m[2];
+    if(/[>≥]/.test(m[1]))return above(n)||m[1]===">"&&has(r.hi)&&n===+r.hi?true:null;
+    return below(n)||m[1]==="<"&&has(r.lo)&&n===+r.lo?true:null;
+  }
+  return /^(не обнаруж|отсутств|отр|нет$|норм|normal|neg)/i.test(s)?false:null;
+}
 const keyOf=r=>[r.g,r.n,r.u].map(x=>String(x||"").trim().toLowerCase()).join("|");   // другая единица — другая строка: числа не сравнить
 function table(labs){
   const cols=labs.filter(l=>(l.rows||[]).length).sort((a,b)=>a.day.localeCompare(b.day)||String(a.created_at).localeCompare(String(b.created_at)));
@@ -31,7 +45,7 @@ function table(labs){
     const cells=src.map((r,i)=>{
       if(!r||!has(r.v))return null;
       const other=(cols[i].clinic||"")!==main||norm(r)!==base?norm(r).replace("—",""):"";
-      if(typeof r.v!=="number")return{t:String(r.v),out:false,dir:"",cls:"",other};
+      if(typeof r.v!=="number"){const out=textOut(r.v,r)===true;if(out)was=true;return{t:String(r.v),out,dir:"",cls:"",other}}
       const d=dist(r.v,r);let dir="",cls="";
       if(prev&&prev.v!==r.v){
         dir=r.v>prev.v?"up":"down";
@@ -66,7 +80,7 @@ function html(kind){
   const line=l=>`<div class="miss" data-lab="${l.id}" role="button" tabindex="0"><b>${fmt(l.day)}</b><span>${esc([l.note,l.clinic].filter(Boolean).join(" · ")||"—")}${D.ofLab(l).length?` <button class="pp" data-labdoc="${l.id}">📄</button>`:""}</span></div>`;
   const none=all.filter(l=>!(l.rows||[]).length).sort((a,b)=>b.day.localeCompare(a.day)),got=none.filter(l=>D.ofLab(l).length),miss=none.filter(l=>!got.includes(l));
   const sec=(name,list)=>list.length?`<section class="sec"><h2>${name}</h2><div class="list">${list.map(line).join("")}</div></section>`:"";
-  return h+sec("Бланк есть, показатели не внесены",got)+sec("Бланков нет на руках",miss);
+  return h+sec("Бланк есть, показатели не внесены",got)+sec("Без результатов",miss);
 }
 
 /* ---------- запись ---------- */
@@ -122,6 +136,7 @@ function modal(x,kind){
       const r=ev.target.closest(".lr"),el=k=>r.querySelector(`[data-k="${k}"]`),o=known(kind,$m("#lc").value,{g:r.closest(".lg").dataset.g,n:el("n").value.trim(),u:el("u").value.trim(),lo:strict(el("lo").value),hi:strict(el("hi").value)});
       el("n").value=o.n;el("u").value=o.u;for(const k of ["lo","hi"])if(!el(k).value.trim()&&has(o[k]))el(k).value=ru(o[k]);
     });
+    m.addEventListener("input",()=>{const b=$m("#lsave");if(b.dataset.armed){delete b.dataset.armed;b.textContent="Сохранить"}});
     $m("#lsave").onclick=()=>{
       const rows=[],seen=new Set(),stop=(el,t)=>{toast(t,4000);el.focus()};
       for(const g of m.querySelectorAll(".lg"))for(const r of g.querySelectorAll(".lr")){
@@ -134,10 +149,16 @@ function modal(x,kind){
         if(seen.has(keyOf(o)))return stop(el("n"),"Показатель повторяется: "+o.n);
         seen.add(keyOf(o));rows.push(o);
       }
-      const rec={day:$m("#ld").value||today(),clinic:$m("#lc").value.trim()||null,note:$m("#lo").value.trim()||null,rows};
+      const note=$m("#lo").value.trim(),b=$m("#lsave");
+      // пустой анализ — только вторым нажатием; уже записанный пустым второй раз не спрашиваем
+      if(!rows.length&&!note&&!(x&&!(x.rows||[]).length&&!x.note)&&!(b.dataset.armed&&Date.now()-b.dataset.armed>800)){
+        if(!b.dataset.armed){b.dataset.armed=Date.now();b.textContent="Сохранить без результатов"}
+        return;
+      }
+      const rec={day:$m("#ld").value||today(),clinic:$m("#lc").value.trim()||null,note:note||null,rows};
       closeModal();save(x?upd("p_labs",x.id,rec):ins("p_labs",{...rec,kind,pet_id:P().id,doc_ids:[]}),"Сохранено");
     };
   });
 }
-return{html,modal,table,dist,strict,keyOf,sample,known,setOnly:v=>{only=v}};
+return{html,modal,table,dist,textOut,strict,keyOf,sample,known,setOnly:v=>{only=v}};
 };
