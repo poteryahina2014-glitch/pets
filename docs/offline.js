@@ -408,7 +408,7 @@ const OFF = (() => {
     if (!el) {
       el = document.createElement('button');
       el.id = 'net-chip'; el.type = 'button';
-      el.onclick = async () => { stuck.clear(); el.textContent = 'Проверяю связь…'; await sync(); await draw(); if (!off) cfg.reload(); };
+      el.onclick = async () => { stuck.clear(); el.textContent = 'Проверяю связь…'; await sync(); await draw(); if (off) cfg.say('Можно записывать — отправлю, когда появится связь'); else cfg.reload(); };
       document.body.append(el);
     }
     el.textContent = text;

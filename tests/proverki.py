@@ -961,6 +961,36 @@ def c14(a):
 
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC")
+def c17(a):
+    names = lambda: a.js("()=>[...document.querySelectorAll('#main .ca:first-child .list .row')].map(r=>r.querySelector('.nm').textContent.replace(/ .*?— .*?\\(/,' (')+(r.classList.contains('done')?' ✓':''))")
+    a.step("«Сегодня» — по часам, без времени — в конце")
+    first = names()
+    hours = [re.search(r"\((\d\d:\d\d)\)", x) for x in first]
+    times = [h.group(1) for h in hours if h]
+    a.eq(len(times) >= 2 and times == sorted(times), True, f"Дозы по порядку: {first}")
+    raw = scr(a, "S.tasks.filter(t=>t.pet&&!t.done_on&&t.due_date===x).map(t=>[t.title,t.remind_at||'99'])", day())
+    want = [t for t, h in sorted(raw, key=lambda r: r[1])]
+    a.eq(a.js("()=>[...document.querySelectorAll('#main .ca:first-child .list .row:not(.done) .nm')].map(e=>e.textContent)"), want, "Порядок по времени напоминания")
+    a.step("отметила — строка на месте")
+    a.click(a.p.locator("#main .ca:first-child .list [data-done]").first)
+    a.eq(names, [first[0] + " ✓"] + first[1:], "После ✓ строки не переехали")
+    a.js("()=>document.dispatchEvent(new Event('visibilitychange'))")
+    a.p.wait_for_timeout(300)
+    a.eq(names, [first[0] + " ✓"] + first[1:], "И после обновления данных")
+    a.step("открыла вкладку снова — отмеченное внизу; сняла — вернулось на своё место")
+    tab(a, "weight")
+    tab(a, "today")
+    a.eq(lambda: names()[0], first[1], "Первой — несделанная")
+    a.eq(lambda: first[0] + " ✓" in names()[len(first) - 1:], True, "Отмеченное внизу")
+    a.click(a.p.locator("#main .row.done", has_text=first[0].split(" (")[0]).locator("[data-undo]").first)
+    a.eq(names, first, "Снятая отметка вернула строку на место")
+    a.step("нажала «Нет связи» — ответ")
+    net(a, True)
+    a.click("#net-chip")
+    expect(a.p.locator(".toast"), "Ответ на пометку").to_have_text("Можно записывать — отправлю, когда появится связь")
+    expect(a.p.locator("#net-chip"), "Пометка на месте").to_have_text("Нет связи")
+
+
 def c16(a):
     a.step("без связи и обратно — открыта обычная страница, потом ?offline, потом снова обычная")
     row = a.p.locator("#main .row").first
@@ -1003,7 +1033,8 @@ CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.htm
           ("Срочно, сводка, потерялся — телефон", c13, 375, 812, "/test"), ("Срочно, сводка, потерялся — ПК", c13, 1200, 900, "/test"),
           ("Срочно, сводка, потерялся без связи", c14, 375, 812, "/test"),
           ("Уже дала раньше", c15, 375, 812, "/test"),
-          ("Без связи и обратно через новое открытие", c16, 375, 812, "/test-mock.html")]
+          ("Без связи и обратно через новое открытие", c16, 375, 812, "/test-mock.html"),
+          ("«Сегодня» по часам, ответ на «Нет связи»", c17, 375, 812, "/test")]
 
 
 # ---------------- запуск ----------------
