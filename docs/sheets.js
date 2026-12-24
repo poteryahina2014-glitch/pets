@@ -13,6 +13,17 @@ const my=d=>d.slice(5,7)+"."+d.slice(0,4);
 /* ---------- расчёт ---------- */
 // лечащий врач — только из вида «Приём»: УЗИ, анализы, прививки и узкие врачи не считаются (решение Юли 23.12.2026)
 const doctor=(visits,now)=>visits.filter(v=>v.kind==="visit"&&v.doctor&&v.day<=now).sort(byNew)[0]||null;
+// клиника без приписки «, д-р Петренко»: врач — в своём поле, а в новый приём чужой врач попадать не должен
+const NOTE=/(?:\s*[,;·(–—-]\s*(?:д-р|др\.|доктор|врач|лікар)|\s+д-р)(?=[\s.:])[^,;)]*\)?/gi;
+const clinicOnly=s=>{const t=String(s||"").trim();return t.replace(NOTE,"").trim()||t};
+// та же ли клиника: «Ветклиника «Айболит», д-р П.» = «Айболит»; не записана или только «ветклиника» — спорить не с чем, та же
+const words=s=>clinicOnly(s).toLowerCase().replace(/ё/g,"е").split(/[^\p{L}\p{N}]+/u).filter(w=>w&&!/^(вет)?(клиника|клініка)$|^ветеринарн/.test(w));
+function sameClinic(a,b){const x=words(a),y=words(b);return !x.length||!y.length||x.join("")===y.join("")||x.every(w=>y.includes(w))||y.every(w=>x.includes(w))}
+// «Срочно»: телефоны — клиники из профиля, поэтому лечащий — врач последнего «Приёма» в ней; был приём новее в другой — он отдельно, с её названием
+function vets(visits,now,clinic){
+  const last=doctor(visits,now),dr=last&&sameClinic(last.clinic,clinic)?last:doctor(visits.filter(v=>sameClinic(v.clinic,clinic)),now);
+  return{dr,other:last!==dr?last:null};
+}
 // телефоны из любого текста: 9 цифр и больше подряд, со скобками, пробелами и дефисами
 const PHONE=/\+?\(?\d(?:[ ()\-]*\d){8,12}/g;
 const phones=s=>String(s||"").match(PHONE)||[];
@@ -57,7 +68,7 @@ function creat(labs){
   return l.filter(x=>x.u===l[l.length-1].u);
 }
 // чем болел: лечения и кастрация из «Истории»; служебные слова («назначение», «анализы») — не болезнь
-const DULL=/^(анализ|назначен|рекоменд|при[её]м|осмотр|контроль|узи|групп)|повторн|по анализ/i;
+const DULL=/^(анализ|узкий врач$|назначен|рекоменд|при[её]м|осмотр|контроль|узи|групп)|повторн|по анализ/i;
 function ills(visits,now){
   return c.H().events(visits,now).filter(e=>e.k==="tr"||e.k==="pl"&&/кастрац|стерилиз/i.test(e.t)).reverse().map(e=>{
     const real=[...new Set(e.v.filter(v=>!["labs","uzi","vax"].includes(v.kind)).map(v=>v.reason||"").filter(s=>s&&!DULL.test(s)))];
@@ -69,12 +80,12 @@ function ageOf(p){const[y,...m]=(p.birthday?c.age(p.birthday):"").split(/ (?=\d)
 /* ---------- «Срочно» ---------- */
 const box=(t,h,cls)=>`<section class="bx ${cls||""}"><h3>${t}</h3>${h}</section>`;
 function sos(){
-  const p=P(),t0=today(),S=c.S(),dr=doctor(mine(S.visits),t0),ph=phoneList(p.clinic_phone),ch=listOf(p.chronic),al=listOf(p.allergy),tk=takes(mine(S.meds),mine(S.periods),t0),w=wOf().filter(x=>x.day<=t0).pop(),a=ageOf(p);
+  const p=P(),t0=today(),S=c.S(),{dr,other}=vets(mine(S.visits),t0,p.clinic),ph=phoneList(p.clinic_phone),ch=listOf(p.chronic),al=listOf(p.allergy),tk=takes(mine(S.meds),mine(S.periods),t0),w=wOf().filter(x=>x.day<=t0).pop(),a=ageOf(p);
   const list=x=>`<b class="bg">${x.items.map(i=>esc(cap(i))).join("<br>")}</b>${x.note?`<div class="meta">${esc(x.note)}</div>`:""}`;
   const call=p.clinic||ph.length?`<section class="call"><div class="cn">📞 ${esc(p.clinic||"Клиника")}</div>${ph.map(x=>(x.t?`<span class="nt">${esc(x.t)}</span>`:"")+link(x.n,"num")).join("")}${p.clinic_info?`<small>${withPhones(p.clinic_info)}</small>`:""}</section>`
     :`<button class="call" data-act="editpet"><span class="cn">📞 Записать клинику</span></button>`;
   const small=[w&&box("Вес",`<b class="bg">${n2(+w.kg)} кг</b><div class="meta">${fmt(w.day)}</div>`),a.y&&box("Возраст",`<b class="bg">${a.y}</b><div class="meta">${a.m}</div>`),p.blood&&box("Кровь",`<b class="bg">${esc(p.blood)}</b><div class="meta">группа</div>`)].filter(Boolean);
-  return `<div class="g3s"><div class="st">${call}${dr?box("Лечащий врач",`<b class="bg">${esc(dr.doctor)}</b><div class="meta">последний приём ${fmt(dr.day)}${dr.clinic?", "+esc(dr.clinic):""}</div>`,"dr"):""}</div>
+  return `<div class="g3s"><div class="st">${call}${dr?box("Лечащий врач",`<b class="bg">${esc(dr.doctor)}</b><div class="meta">последний приём ${fmt(dr.day)}${dr.clinic?", "+esc(dr.clinic):""}</div>`,"dr"):""}${other?box("Последний приём — в другой клинике",`<b class="bg">${esc(other.doctor)}</b><div class="meta">${esc(other.clinic)}, ${fmt(other.day)}</div>`,"dr oth"):""}</div>
     <div class="st mid">${ch.items.length?box("Хронические болезни",list(ch),"red"):""}${al.items.length?box("Аллергия",`<b>${esc(al.items.join(", "))}</b>${al.note?`<div class="meta">${esc(al.note)}</div>`:""}`):""}</div>
     <div class="st">${tk.length?box("Сейчас принимает",tk.map(x=>`<div class="tk"><b>${esc(x.n)}</b><div class="meta">${esc([x.d,when(x)].filter(Boolean).join(", "))}</div></div>`).join("")):""}${small.length?`<div class="sm3">${small.join("")}</div>`:""}</div></div>`;
 }
@@ -264,5 +275,5 @@ function show(main){
 document.addEventListener("input",e=>{const k=e.target.dataset&&e.target.dataset.lost;if(!k||!lost)return;lost[k]=e.target.value;(lost.touched||(lost.touched={}))[k]=1;draw(document.querySelector("#lostcv"))});
 document.addEventListener("change",e=>{if(e.target.dataset&&e.target.dataset.lost)keepLost()});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-sheet]");if(!b)return;const k=b.dataset.sheet;if(k==="back")close();else if(TITLE[k])open(k);else ACT[k]()});
-return{VISIT,phoneList,on:()=>on,show,open,close,doctor,takes,phones,tel,listOf,dose,weights,badLabs,creat,ills,sumFile,lostFile,lines};
+return{VISIT,phoneList,on:()=>on,show,open,close,doctor,vets,clinicOnly,sameClinic,takes,phones,tel,listOf,dose,weights,badLabs,creat,ills,sumFile,lostFile,lines};
 };
