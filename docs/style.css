@@ -75,7 +75,7 @@ button.row:hover,.row.click:hover{background:var(--surface-2);cursor:pointer}
 
 /* галочка */
 .ck{width:30px;height:30px;flex:none;border-radius:50%;border:2px solid var(--line);background:var(--surface);display:grid;place-items:center;font-weight:700;color:transparent;padding:0}
-.ck:hover{border-color:var(--accent);color:var(--accent)}
+@media (hover:hover){.ck:hover{border-color:var(--accent);color:var(--accent)}}   /* на телефоне подсветка залипала бы на соседней дозе */
 .ck.on{background:var(--ok);border-color:var(--ok);color:#fff}
 .row.done .nm{color:var(--muted);text-decoration:line-through}
 

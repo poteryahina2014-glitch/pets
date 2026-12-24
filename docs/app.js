@@ -545,7 +545,7 @@ function medModal(x){
       }
       if(x&&x.stopped_on&&row.end_on>x.stopped_on)row.stopped_on=null;
       closeModal();
-      save(x?upd("p_meds",x.id,row):ins("p_meds",{...row,pet_id:P().id}),"Сохранено — приёмы появятся в «Задачах»");
+      save(x?upd("p_meds",x.id,row):ins("p_meds",{...row,pet_id:P().id}),"Сохранено — приёмы на «Сегодня» и в «Задачах»");
     };
   });
 }
@@ -570,7 +570,7 @@ function saveVisit(x,row){
   const st=hasVax(row)&&!(x&&hasVax(x))?vaxStepFor(row.day):null,t=st&&S.tasks.find(k=>k.id===st.task_id);
   closeModal();save((async()=>{await (x?upd("p_visits",x.id,row):ins("p_visits",{...row,pet_id:P().id}));
     if(st)await (t?wr(sb.rpc("complete_task",{p_task:t.id,p_done_on:row.day})):upd("p_steps",st.id,{done_on:row.day}))})(),
-    (row.next_on?"Сохранено — следующий приём в «Задачах»":"Сохранено")+(st?" · шаг «"+st.title+"» отмечен":""));
+    (row.next_on?"Сохранено — следующий приём на «Сегодня» и в «Задачах»":"Сохранено")+(st?" · шаг «"+st.title+"» отмечен":""));
 }
 // новая прививка — короткое окно, вакцины — с прошлого раза; записанная открывается обычным окном приёма
 function vaxModal(){
@@ -727,7 +727,7 @@ function weightModal(w){
     const sv=m.querySelector("#wsave");let asked="",askedAt=0;
     ["#wd","#wk"].forEach(id=>m.querySelector(id).addEventListener("input",()=>{if(!asked)return;asked="";m.querySelector("#ww").textContent="\u00a0";sv.textContent="Сохранить"}));
     const go=()=>{
-      let kg=num(m.querySelector("#wk").value);if(!kg)return m.querySelector("#wk").focus();
+      let kg=num(m.querySelector("#wk").value);if(!kg){asked="нет веса";m.querySelector("#ww").textContent="Напиши вес";return m.querySelector("#wk").focus()}
       if(kg>100)kg=kg/1000;   // ввели в граммах
       const row={day:m.querySelector("#wd").value||today(),kg,note:m.querySelector("#wn").value.trim()||null};
       // странный вес или дата в будущем — спросить до записи, второе нажатие записывает

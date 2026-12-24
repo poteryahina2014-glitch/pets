@@ -961,6 +961,37 @@ def c14(a):
 
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC")
+def c16(a):
+    a.step("без связи и обратно — открыта обычная страница, потом ?offline, потом снова обычная")
+    row = a.p.locator("#main .row").first
+    expect(row, "Не открылось").to_be_visible()
+    a.p.clock.install()
+    a.p.goto(a.p.url + "?offline")
+    expect(row, "Без связи не открылось").to_be_visible()
+    a.step("пустой вес — сказано, что не так")
+    tab(a, "weight")
+    a.click("[data-act=newweight]")
+    a.click("#wsave")
+    expect(a.p.locator("#ww"), "Пустой вес").to_have_text("Напиши вес")
+    a.p.locator("#wk").fill("4.6")
+    a.click("#wsave")
+    expect(a.p.locator(".modal"), "Окно веса не закрылось").to_have_count(0)
+    tab(a, "today")
+    a.click(a.p.locator("#main .ck:not(.on)").first)
+    a.eq(lambda: a.js("()=>OFF.count()") >= 2, True, "Вес и доза ждут отправки")
+    a.pause()
+    a.p.wait_for_timeout(300)
+    done = scr(a, "S.logs.filter(l=>l.status==='done').length")
+    a.step("связь вернулась вместе с новым открытием — всё дошло и видно")
+    a.p.goto(a.p.url.split("?")[0])
+    expect(row, "Со связью не открылось").to_be_visible()
+    sent(a)
+    a.eq(lambda: base(a, "DB.p_weights.filter(w=>+w.kg===4.6).length"), 1, "Вес в базе — один раз")
+    a.eq(lambda: base(a, "DB.p_weights.find(w=>+w.kg===4.6).pet_id===DB.p_pets[0].id"), True, "Вес — у того же кота")
+    a.eq(lambda: scr(a, "S.weights.filter(w=>+w.kg===4.6).length"), 1, "Вес на экране")
+    a.eq(lambda: scr(a, "S.logs.filter(l=>l.status==='done').length"), done, "Отметка дозы на экране")
+
+
 CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.html?test"), ("Со связью: отметки, вес, корм", c2, 1200, 900, "/test"),
           ("Без связи: новые записи, телефон", c3, 375, 812, "/test"), ("Без связи: новые записи, ПК", c3, 1200, 900, "/test"),
           ("Без связи: дозы и схема", c4, 375, 812, "/test"), ("Без связи: новый курс и доза", c5, 375, 812, "/test"),
@@ -971,7 +1002,8 @@ CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.htm
           ("Старая база и загрузка из файла", c12, 1200, 900, "/test"),
           ("Срочно, сводка, потерялся — телефон", c13, 375, 812, "/test"), ("Срочно, сводка, потерялся — ПК", c13, 1200, 900, "/test"),
           ("Срочно, сводка, потерялся без связи", c14, 375, 812, "/test"),
-          ("Уже дала раньше", c15, 375, 812, "/test")]
+          ("Уже дала раньше", c15, 375, 812, "/test"),
+          ("Без связи и обратно через новое открытие", c16, 375, 812, "/test-mock.html")]
 
 
 # ---------------- запуск ----------------
