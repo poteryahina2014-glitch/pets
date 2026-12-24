@@ -1,11 +1,13 @@
 // Автотест базы Питомцев: сроки и задачи, которые считают триггеры (лекарства, схемы, день рождения, «Записаться»).
 // Запуск: node tools/test_sql.mjs (из папки проекта; PGlite — в tools/node_modules, `npm i` в tools).
 // Настоящую базу не трогает: Postgres в памяти, вся общая база из журнала «1. Общее\База\Запущено.txt».
+import fs from 'fs';
 import { buildSchema, readJournal } from '../../1. Общее/База/local.mjs';
 
 // вся общая база по журналу «Запущено.txt» + 006; BEZ5=1 / BEZ6=1 — без этих файлов (проверки должны краснеть / остаться зелёными)
 const six = 'Питомцы\\supabase\\006_offline.sql', U = '00000000-0000-0000-0000-0000000000aa';
-const db = await buildSchema(readJournal().filter(f => !(process.env.BEZ5 && f.endsWith('005_no_resurrect.sql')) && !(process.env.BEZ6 && (f === six || f.endsWith('007_health.sql')))));
+const med12 = 'Питомцы\\supabase\\012_med_task.sql'; // запускается ниже: сначала — курсы, заведённые до него
+const db = await buildSchema(readJournal().filter(f => f !== med12 && !(process.env.BEZ5 && f.endsWith('005_no_resurrect.sql')) && !(process.env.BEZ6 && (f === six || f.endsWith('007_health.sql')))));
 await db.exec(`insert into auth.users(id, email) values ('${U}', 'a@a'); select set_config('request.jwt.claims', '{"sub":"${U}"}', false); set role authenticated;
 insert into sections(name, space, position) values ('Питомцы', 'personal', 1);`);
 
@@ -26,10 +28,34 @@ const medTasks = async id => q(`select t.title, t.due_date::text due, t.repeat_u
   t.done_on::text done, t.pet, t.section_id is not null sec from p_meds m, unnest(m.task_ids) with ordinality u(tid, i) join tasks t on t.id = u.tid
   where m.id = $1 order by u.i`, [id]);
 
+// ---------- перевод уже заведённых лекарств из привычек в обычные задачи (012) ----------
+{
+  const live = await med({ name: 'Идёт', times: ['09:00', '21:00'], start: D(0), end: D(6) }), old = await med({ name: 'Кончился', start: D(0), end: D(1) });
+  await q(`select complete_task($1, $2)`, [live.task_ids[0], D(0)]);
+  for (const k of [0, 1]) await q(`select complete_task($1, $2)`, [old.task_ids[0], D(k)]);
+  await q(`insert into tasks(title, kind, pet, due_date, repeat_unit, repeat_every) values ('💊 Своя привычка', 'habit', 'cat', $1, 'day', 1)`, [D(0)]);
+  const ids = [...live.task_ids, ...old.task_ids];
+  const see = async () => JSON.stringify([await q(`select to_jsonb(t) - 'kind' j from tasks t order by id`), await q(`select to_jsonb(l) j from task_log l order by id`)]);
+  const kinds = async () => (await q(`select kind from tasks where id = any($1)`, [ids])).map(x => x.kind).join();
+  const was = await see(), k0 = await kinds();
+  const sql = fs.readFileSync(new URL('../supabase/012_med_task.sql', import.meta.url), 'utf8');
+  await db.exec('reset role'); if (!process.env.BEZ12) { await db.exec(sql); await db.exec(sql); } await db.exec('set role authenticated');
+  t('До перевода лекарства — привычки, после — обычные задачи (и у законченного курса)', k0 === 'habit,habit,habit' && await kinds() === 'task,task,task', [k0, await kinds()]);
+  t('Сроки, время, конец курса, время правки и отметки не изменились', await see() === was);
+  t('Своя привычка с похожим названием осталась привычкой', (await one(`select kind from tasks where title = '💊 Своя привычка'`)).kind === 'habit');
+  await q(`update p_meds set end_on = $2 where id = $1`, [old.id, D(4)]);
+  const x = await one(`select kind, due_date::text due, done_on::text done from tasks where id = $1`, [old.task_ids[0]]);
+  t('Законченный курс продлили → снова идёт обычной задачей', x.kind === 'task' && x.due === D(2) && x.done === null, x);
+  await q(`update tasks set title = 'правка' where title = '💊 Своя привычка'`);
+  t('Время правки у задач снова ставится', !!(await one(`select updated_at u from tasks where title = 'правка'`)).u);
+  await q(`delete from p_meds where id = any($1)`, [[live.id, old.id]]); await q(`delete from tasks where title = 'правка'`);
+}
+
 // ---------- лекарства ----------
 let m = await med({ amount: 0.5, times: ['09:00', '21:00'], start: D(0), end: D(6) });
 let a = await medTasks(m.id);
 t('Лекарство 2 раза в день → 2 задачи', a.length === 2, a.length);
+t('Новое лекарство — обычные задачи, не привычки', (await q(`select kind from tasks where id = any($1)`, [m.task_ids])).every(x => x.kind === 'task'));
 t('Название с дозой и временем', a[0]?.title === '💊 Синулокс 50 мг — 0,5 табл. (09:00)' && a[1]?.title === '💊 Синулокс 50 мг — 0,5 табл. (21:00)', a.map(x => x.title));
 t('Первый приём сегодня, последний — в день «по» включительно', a.every(x => x.due === D(0) && x.until === D(6) && x.every === 1), a);
 t('Напоминание во время приёма', a[0]?.at === '09:00:00' && a[1]?.at === '21:00:00', a.map(x => x.at));

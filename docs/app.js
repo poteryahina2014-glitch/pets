@@ -214,7 +214,9 @@ const lastLog=id=>logsOf(id).sort((a,b)=>b.id-a.id)[0];
 const lateCount=()=>petTasks().filter(t=>t.due_date<today()).length;
 
 async function complete(t,day){
-  await save(wr(sb.rpc("complete_task",{p_task:t.id,p_done_on:day||(t.due_date<today()&&t.kind==="habit"?t.due_date:today())})),"Отмечено ✓");
+  // просроченная доза лекарства, как и привычка, записывается своим днём, а не сегодняшним
+  const own=t.kind==="habit"||owners().get(t.id)?.type==="med";
+  await save(wr(sb.rpc("complete_task",{p_task:t.id,p_done_on:day||(t.due_date<today()&&own?t.due_date:today())})),"Отмечено ✓");
 }
 async function undo(t){await save(wr(sb.rpc("undo_last",{p_task:t.id})),"Отметка снята")}
 

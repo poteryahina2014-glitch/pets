@@ -1022,6 +1022,22 @@ def c16(a):
     a.eq(lambda: scr(a, "S.logs.filter(l=>l.status==='done').length"), done, "Отметка дозы на экране")
 
 
+def c18(a):
+    a.step("новое лекарство — обычные задачи")
+    add_med(a, "Капли", 2)
+    a.eq(lambda: base(a, "DB.tasks.filter(t=>t.title.includes('Капли')).map(t=>[t.kind,t.repeat_unit,t.repeat_every,t.repeat_until])"),
+         [["task", "day", 1, day(6)]] * 2, "Две задачи, не привычки, до конца курса")
+    a.step("просроченная доза записывается своим днём")
+    a.js("d=>{const t=DB.tasks.find(t=>t.title.includes('(09:00)')&&t.title.includes('Синулокс'));t.due_date=d;DB.task_log=DB.task_log.filter(l=>l.task_id!==t.id||l.day<d);return PETS_T.load()}", day(-1))
+    tab(a, "today")
+    row = a.p.locator("#main .alarm .row", has_text="Синулокс 50 мг — 0,5 табл. (09:00)")
+    a.click(row.locator("[data-done]"))
+    last = "(()=>{const t=DB.tasks.find(t=>t.title.includes('(09:00)')&&t.title.includes('Синулокс')),l=DB.task_log.filter(l=>l.task_id===t.id&&l.day>=x);return [t.due_date,l.map(l=>[l.day,l.done_on])]})()"
+    a.eq(lambda: base(a, last, day(-1)), [day(), [[day(-1), day(-1)]]], "Вчерашняя доза — вчера, сегодняшняя ждёт")
+    a.click(a.p.locator("#main .row", has_text="Синулокс 50 мг — 0,5 табл. (09:00)").locator("[data-done]"))
+    a.eq(lambda: base(a, last, day(-1)), [day(1), [[day(-1), day(-1)], [day(), day()]]], "Обе дозы, каждая один раз")
+
+
 CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.html?test"), ("Со связью: отметки, вес, корм", c2, 1200, 900, "/test"),
           ("Без связи: новые записи, телефон", c3, 375, 812, "/test"), ("Без связи: новые записи, ПК", c3, 1200, 900, "/test"),
           ("Без связи: дозы и схема", c4, 375, 812, "/test"), ("Без связи: новый курс и доза", c5, 375, 812, "/test"),
@@ -1034,7 +1050,8 @@ CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.htm
           ("Срочно, сводка, потерялся без связи", c14, 375, 812, "/test"),
           ("Уже дала раньше", c15, 375, 812, "/test"),
           ("Без связи и обратно через новое открытие", c16, 375, 812, "/test-mock.html"),
-          ("«Сегодня» по часам, ответ на «Нет связи»", c17, 375, 812, "/test")]
+          ("«Сегодня» по часам, ответ на «Нет связи»", c17, 375, 812, "/test"),
+          ("Лекарство — обычная задача, доза своим днём", c18, 375, 812, "/test")]
 
 
 # ---------------- запуск ----------------

@@ -11,7 +11,9 @@ import { buildSchema, readJournal } from '../../1. Общее/База/local.mjs
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const mine = 'Питомцы\\supabase\\006_offline.sql', U = '00000000-0000-0000-0000-0000000000aa';
-const db = await buildSchema(readJournal().flatMap(f => f === mine ? (process.env.BEZ6 ? [] : [mine, mine]) : process.env.BEZ6 && f.endsWith('007_health.sql') ? [] : [f])); // дважды: повторный запуск не ломает
+const med12 = 'Питомцы\\supabase\\012_med_task.sql'; // лекарства — обычные задачи; BEZ12=1 — без него (должно быть красным)
+const files = [...readJournal().filter(f => f !== med12), ...(process.env.BEZ12 ? [] : [med12])];
+const db = await buildSchema(files.flatMap(f => f === mine ? (process.env.BEZ6 ? [] : [mine, mine]) : process.env.BEZ6 && f.endsWith('007_health.sql') ? [] : [f])); // дважды: повторный запуск не ломает
 await db.exec(`insert into auth.users(id, email) values ('${U}', 'a@a'); select set_config('request.jwt.claims', '{"sub":"${U}"}', false); set role authenticated;`);
 const q = async (s, p) => (await db.query(s, p)).rows;
 const one = async (s, p) => (await q(s, p))[0];
@@ -101,6 +103,24 @@ t('Приём удалили в «Задачах», переименование
 await q(`delete from tasks where title like '🎂%'`);
 await send(upd('p_pets', pet, { name: 'Тимоха' }, AGO(0, -3)));
 t('Событие «День рождения» удалили → от смены имени не вернулось', (await tasksOf('🎂%')).length === 0);
+
+// ---------- лекарство — обычная задача (012): «не сделано» и поздние отметки ----------
+{
+  const c = ins('p_meds', { pet_id: pet, name: 'Доза', unit: 'мл', amount: 1, times: ['09:00'], every_days: 1, start_on: D(-2), end_on: D(0) }, AGO(2)), id = OFF.derive(c.rows[0].id, 11, D(-2));
+  await send(c);
+  const st = async () => { const x = await one(`select kind, due_date::text due, done_on::text done from tasks where id = $1`, [id]);
+    return [x.kind, x.due, x.done, (await q(`select day::text, status from task_log where task_id = $1 order by id`, [id])).map(l => l.day + ' ' + l.status).join()].join('|'); };
+  await send(mark('miss', id, D(-1), D(-2), AGO(1)));
+  t('Не дала, утром «не сделано» → одна доза на следующий день, привычки нет', await st() === `task|${D(-1)}||${D(-2)} moved`, await st());
+  await send(mark('complete', id, D(-2), D(-2), AGO(2, 9)));
+  t('Поздняя отметка «дала» с телефона заменяет «не сделано» → доза одна, следующая на месте', await st() === `task|${D(-1)}||${D(-2)} done`, await st());
+  await send(mark('complete', id, D(-1), D(-1), AGO(1, 9)));
+  const lastDose = mark('complete', id, D(0), D(0), AGO(0, -2));
+  await send(lastDose); await send(lastDose);
+  t('Последний день, отправлено дважды → три дозы, курс закрыт', await st() === `task|${D(0)}|${D(0)}|${[-2, -1, 0].map(k => D(k) + ' done').join()}`, await st());
+  await send(upd('p_meds', c.rows[0].id, { end_on: D(3) }, AGO(0, -1)));
+  t('Продлили → следующая доза завтра, отметки целы', await st() === `task|${D(1)}||${[-2, -1, 0].map(k => D(k) + ' done').join()}`, await st());
+}
 
 // ---------- время правки ----------
 const up = async (tb, id) => (await one(`select updated_at u from ${tb} where id = $1`, [id])).u;

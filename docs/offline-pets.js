@@ -137,7 +137,7 @@ const OFF_PETS = (() => {
           due_date: !x.done_on && (was.start_on !== r.start_on || was.every_days !== r.every_days) ? first : x.due_date });
         if (before.done_on && until > before.done_on) setTask(x, { done_on: null, due_date: addDays(before.done_on, r.every_days) });
       } else if (!(id && same)) {
-        id = first <= until ? newTask(t, c, { id: tid(t, r.id, 11 + i, first), title, kind: 'habit', due_date: first, repeat_every: r.every_days, repeat_unit: 'day', repeat_until: until,
+        id = first <= until ? newTask(t, c, { id: tid(t, r.id, 11 + i, first), title, kind: 'task', due_date: first, repeat_every: r.every_days, repeat_unit: 'day', repeat_until: until,
           remind_at: at, pet: kind(t, r.pet_id) }) : null;
       }
       if (id) ids.push(id);
