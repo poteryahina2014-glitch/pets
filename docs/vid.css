@@ -1,0 +1,55 @@
+/* Вид Питомцев «Ветпаспорт» (эскиз — Эскизы\Темы и свой вид.html): синяя обложка с золотом, вкладки — страницы, сроки — штампы.
+   Размеры и устройство — style.css, цвета — там же (:root). Тему ставит themes.js: data-palette = own | dark | sage | blue | night. */
+:root{--band:#1d3a78;--band-ink:#f6d98b;--wave:rgba(36,70,143,.075)}
+:root[data-palette=dark]{--band:#132753;--wave:rgba(240,205,118,.045)}
+:root:is([data-palette=sage],[data-palette=blue]){--band:var(--accent);--band-ink:var(--accent-ink);--wave:color-mix(in srgb,var(--accent) 7%,transparent)}
+:root[data-palette=night]{--band:#3a2c70;--band-ink:#ece8ff;--wave:rgba(178,140,255,.06)}
+
+/* текст на красном и зелёном: в тёмных темах — тёмный, белый на светлом не читается */
+:root:is([data-palette=dark],[data-palette=night]){--danger-ink:#2a0805;--ok-ink:#0c1a12}
+:root :is(.cnt,.alarm .ah,.step.late .dot){color:var(--danger-ink)}
+:root :is(.ck.on,.step.done .dot){color:var(--ok-ink)}
+:root .upd-bar{color:var(--accent-ink)}
+:root .calc span{color:color-mix(in srgb,var(--ink) 82%,var(--accent-soft))}
+
+/* страница: тонкая сетка, как на бланке документа */
+html{background:var(--bg)}
+:root body{font-size:16px;background:repeating-radial-gradient(circle at 0 0,transparent 0 13px,var(--wave) 13px 14.5px),repeating-radial-gradient(circle at 100% 0,transparent 0 13px,var(--wave) 13px 14.5px),var(--bg)}
+:root body::before{background:var(--band)}
+
+/* обложка: внутри шапки свои цвета текста */
+:root header{--page:var(--bg);--surface:var(--band);--surface-2:color-mix(in srgb,var(--band-ink) 13%,var(--band));--muted:color-mix(in srgb,var(--band-ink) 82%,var(--band));color:var(--band-ink);border-bottom:0}
+:root[data-palette=sage] header{--muted:var(--band-ink)}
+:root header .icon:hover{color:var(--band-ink)}
+:root header .pets button[aria-pressed="true"]{border-color:var(--band-ink);background:var(--surface-2)}
+:root header :focus-visible{outline-color:var(--band-ink)}
+:root .brand{font-weight:400;font-size:25px;letter-spacing:.01em}
+:root .brand i{border-radius:50%;background:none;border:1.5px solid var(--band-ink)}
+:root .tabs{padding-bottom:0}
+:root .tabs button{border-radius:8px 8px 0 0;padding-bottom:12px}
+:root .tabs button[aria-pressed="true"]{background:var(--page);color:var(--ink);font-weight:700}
+/* лапка «Профиля» тёмная — на обложке и ночью осветлить */
+:root [data-tab=profile]:not([aria-pressed="true"]) b,:root:is([data-palette=dark],[data-palette=night]) [data-tab=profile] b{filter:brightness(2.6) saturate(.6)}
+
+/* заголовки */
+:root :is(.sec>h2,.sh,.modal h2,.acard h2,.zag h1,.empty b){font-weight:400;font-size:21px;line-height:1.1;color:var(--ink)}
+:root .sec.late>h2{color:var(--danger)}
+:root .big{font-weight:400;font-size:38px;line-height:1.1}
+:root :is(.sec>h2,.sh) .btn{font-family:var(--f-body);font-weight:600;font-size:13px}
+
+/* сроки — штампы */
+:root .badge{border:2px solid currentColor;border-radius:4px;background:var(--surface);font:700 13px/1.25 "PT Sans Narrow","PT Sans",sans-serif;letter-spacing:.04em;text-transform:uppercase;transform:rotate(-3deg);padding:2px 7px}
+:root .b-late{color:var(--danger)}
+:root .b-now{color:var(--ink)}
+
+:root :is(.btn,.add,.seg,.seg button,.fld input,.fld select,.fld textarea,.find input){border-radius:6px}
+:root .row .ic{border-radius:50%}
+
+/* Тема в ⚙ (themes.js): кружки, выбранный — обведён; высота одна — название в две строки окно не растягивает */
+.thmrow{display:flex;align-items:center;gap:12px;height:40px}
+.thm{display:flex;gap:9px}
+.thm button{width:32px;height:32px;border-radius:50%;border:2px solid var(--surface);outline:2px solid var(--line);padding:0}
+.thm button[aria-pressed=true]{outline-color:var(--ink)}
+.thm button[data-th=own]{background:linear-gradient(135deg,#1d3a78 50%,#fff 50%)!important}
+.thm button[data-th=dark]{background:linear-gradient(135deg,#1d3a78 50%,#0e1420 50%)!important}
+.thm-name{font-weight:600;line-height:1.2}

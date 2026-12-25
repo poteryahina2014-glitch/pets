@@ -1038,6 +1038,86 @@ def c18(a):
     a.eq(lambda: base(a, last, day(-1)), [day(1), [[day(-1), day(-1)], [day(), day()]]], "Обе дозы, каждая один раз")
 
 
+# Читаемость: настоящий цвет каждой надписи на экране против настоящего фона под ней (норма 4,5; крупный шрифт — 3).
+READ = r"""()=>{const c=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+const px=(s,b)=>{c.clearRect(0,0,1,1);c.fillStyle=`rgb(${b})`;c.fillRect(0,0,1,1);c.fillStyle=s;c.fillRect(0,0,1,1);return [...c.getImageData(0,0,1,1).data].slice(0,3)};
+const lum=a=>{const f=a.map(v=>(v/=255)<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*f[0]+.7152*f[1]+.0722*f[2]};
+const bad={};let n=0;document.querySelectorAll('body *').forEach(e=>{
+if(e.closest('script,style,.paper,:disabled')||![...e.childNodes].some(x=>x.nodeType==3&&/[\p{L}\d]/u.test(x.data)))return;
+const r=e.getBoundingClientRect(),s=getComputedStyle(e);if(!r.width||s.visibility=='hidden')return;n++;
+const st=[];for(let x=e;x;x=x.parentElement)st.push(getComputedStyle(x).backgroundColor);let b=[255,255,255];st.reverse().forEach(z=>b=px(z,b));
+const L=[lum(px(e instanceof SVGElement?s.fill:s.color,b)),lum(b)].sort((x,y)=>y-x),k=(L[0]+.05)/(L[1]+.05),z=parseFloat(s.fontSize);
+if(k<(z>=24||(z>=18.6&&+s.fontWeight>=700)?3:4.5))bad[(e.className.baseVal??e.className)+' «'+e.textContent.trim().slice(0,20)+'»']=+k.toFixed(2)});
+return n<5?'надписей не нашлось':Object.entries(bad).map(x=>x.join(' ')).join('; ')}"""
+PALS = ("sage", "blue", "night", "dark", "own")
+
+
+def c19(a):
+    p = a.p
+    pal = lambda: a.js("()=>document.documentElement.dataset.palette")
+    bar = lambda: a.js("()=>document.querySelector('meta[name=\"theme-color\"]').content")
+    acc = lambda: a.js("async()=>(await supabase.createClient().auth.getUser()).data.user.user_metadata.pets_theme")
+    a.step("тему не выбирала — светлая, даже когда телефон тёмный")
+    a.eq((pal(), a.js("()=>getComputedStyle(document.querySelector('header')).backgroundColor")), ("own", "rgb(29, 58, 120)"), "Светлая «Ветпаспорт»")
+    p.emulate_media(color_scheme="dark")
+    p.wait_for_timeout(100)
+    a.eq((pal(), a.js("()=>getComputedStyle(document.documentElement).backgroundColor")), ("own", "rgb(231, 237, 244)"), "Телефон стал тёмным и сменил тему")
+    a.step("пять тем в ⚙: цвет сразу, помнятся на устройстве и в аккаунте")
+    a.click("#gear")
+    expect(p.locator(".thm button"), "Кружков тем должно быть пять").to_have_count(5)
+    size = lambda: a.js("()=>JSON.stringify(document.querySelector('.modal').getBoundingClientRect())")
+    was, seen, bars = size(), set(), set()
+    for k in PALS:
+        a.click(f".thm [data-th={k}]")
+        a.eq(pal, k, "Тема не включилась")
+        a.eq(a.js("()=>localStorage.getItem('theme:pets_theme')"), k, "Выбор темы не запомнился на устройстве")
+        a.eq(acc, k, "Выбор темы не ушёл в аккаунт")
+        a.eq(size(), was, f"Окно настроек прыгнуло ({k})")
+        seen.add(a.js("()=>getComputedStyle(document.documentElement).backgroundColor"))
+        bars.add(bar())
+    a.eq((len(seen), len(bars)), (5, 5), "Темы не отличаются цветом страницы или полоски телефона")
+    a.step("без связи тема остаётся на экране, об аккаунте — честно")
+    a.js("()=>{NET.off=true}")
+    a.click(".thm [data-th=night]")
+    expect(p.locator(".toast"), "Нет сообщения, что в аккаунт не сохранилось").to_contain_text("Не удалось сохранить тему")
+    a.eq(pal(), "night", "Без связи тема не включилась")
+    a.bad[:] = [x for x in a.bad if "Нет связи — это сохранится" not in x]  # эту запись в журнале программа делает нарочно
+    a.step("после нового открытия тема та же")
+    p.reload()
+    expect(p.locator("#main .row").first, "Программа не открылась").to_be_visible()
+    a.eq((pal(), bar()), ("night", "#3a2c70"), "Тема не пережила новое открытие")
+
+
+def c20(a):
+    p = a.p
+    a.js("()=>{DB.p_pets[0].show_proc=true}")
+    a.step("включить вкладку лекарств")
+    a.click("#gear")
+    if not p.locator("#shp").is_checked():
+        a.click("#shp")
+    if p.locator(".modal").count():
+        a.click(".modal [data-close]")
+
+    def look(name):
+        a.step("читается: " + name)
+        for k in PALS:
+            a.js("k=>Themes.apply(k)", k)
+            p.wait_for_timeout(30)
+            a.eq(a.js(READ), "", f"{name}, тема {k} — бледно")
+            a.eq(a.js("()=>document.documentElement.scrollWidth<=innerWidth"), True, f"{name}, тема {k} — экран едет вбок")
+    for t in ("today", "weight", "food", "profile", "health"):
+        tab(a, t)
+        look(t)
+    for h in a.js("()=>[...document.querySelectorAll('[data-htab]')].map(b=>b.dataset.htab)"):
+        a.click(f'[data-htab="{h}"]')
+        look("Здоровье, " + h)
+    a.click("#gear")
+    look("настройки")
+    a.click(".modal [data-close]")
+    a.click("#sos")
+    look("Срочно")
+
+
 CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.html?test"), ("Со связью: отметки, вес, корм", c2, 1200, 900, "/test"),
           ("Без связи: новые записи, телефон", c3, 375, 812, "/test"), ("Без связи: новые записи, ПК", c3, 1200, 900, "/test"),
           ("Без связи: дозы и схема", c4, 375, 812, "/test"), ("Без связи: новый курс и доза", c5, 375, 812, "/test"),
@@ -1051,7 +1131,9 @@ CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.htm
           ("Уже дала раньше", c15, 375, 812, "/test"),
           ("Без связи и обратно через новое открытие", c16, 375, 812, "/test-mock.html"),
           ("«Сегодня» по часам, ответ на «Нет связи»", c17, 375, 812, "/test"),
-          ("Лекарство — обычная задача, доза своим днём", c18, 375, 812, "/test")]
+          ("Лекарство — обычная задача, доза своим днём", c18, 375, 812, "/test"),
+          ("Темы: выбор, память, без связи", c19, 375, 812, "/test"), ("Темы: всё читается — телефон", c20, 375, 812, "/test"),
+          ("Темы: всё читается — ПК", c20, 1200, 900, "/test")]
 
 
 # ---------------- запуск ----------------
