@@ -28,7 +28,7 @@ async function loadPics(){
       if(!OFF.off)part.forEach(id=>pics.set(id,""));   // без связи — спросим в следующий раз
       r.data.forEach(x=>{pics.set(x.id,x.data);keep(x.id,x.data);fresh=true});
     }
-    document.querySelectorAll("[data-pic]").forEach(el=>{const d=pics.get(el.dataset.pic);if(d)el.innerHTML=img(d)});
+    document.querySelectorAll("[data-pic]").forEach(el=>{const d=pics.get(el.dataset.pic);if(d){el.innerHTML=img(d);MO.pic(el.firstChild)}});
   }catch(e){console.error(e)}finally{picBusy=false}
   if(fresh)c.picsReady();
 }

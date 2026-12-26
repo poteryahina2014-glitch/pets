@@ -47,9 +47,9 @@ const wipe=()=>box("readwrite",s=>s.clear());   // вышла из аккаун�
 
 /* ---------- просмотр на весь экран ---------- */
 let el=null,url=null,turn=0,back=false;
-function close(){
+function close(next){
   turn++;if(url)URL.revokeObjectURL(url);url=null;
-  if(el){el.remove();el=null;document.removeEventListener("keydown",keys)}
+  if(el){if(next)el.remove();else MO.unviewed(el);el=null;document.removeEventListener("keydown",keys)}
 }
 // кнопка «назад» на телефоне закрывает документ, а не программу: для просмотра заводится свой шаг истории
 function shut(){close();if(back){back=false;history.back()}}
@@ -59,13 +59,13 @@ function keys(e){if(e.key==="Escape")shut();else if(e.key==="ArrowLeft")go(-1);e
 // from — откуда открыли: {visit, ids} (ids — все приёмы строки: на «Прививках» их в один день бывает несколько), {lab} или {} (документы без приёма)
 function view(list,i,from){
   if(!list.length)return;
-  close();
+  const had=!!el;close(true);
   const d=list[i],my=turn;
   el=document.createElement("div");el.className="dv";el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");
   el.innerHTML=`<div class="t"><button data-x aria-label="Закрыть">✕</button><span>${esc(d.title)}</span>
     <button data-e aria-label="Название, удалить">✎</button>${from.visit||from.lab?`<button data-a aria-label="Добавить документ">＋</button>`:""}
     <button data-n="-1" aria-label="Назад"${i?"":" disabled"}>‹</button><small>${i+1} / ${list.length}</small><button data-n="1" aria-label="Дальше"${i<list.length-1?"":" disabled"}>›</button></div><div class="im"><p>Открываю…</p></div>`;
-  document.body.append(el);
+  document.body.append(el);if(!had)MO.viewed(el);
   if(!back){back=true;history.pushState({dv:1},"")}
   go=n=>{if(list[i+n])view(list,i+n,from)};
   document.addEventListener("keydown",keys);
@@ -79,7 +79,7 @@ function view(list,i,from){
     if(!b){im.innerHTML="<p>Нет связи: этот документ ещё не сохранён на устройстве</p>";return}
     url=URL.createObjectURL(b);
     if(d.mime==="application/pdf"){im.innerHTML=`<p><a class="btn pri" target="_blank" rel="noopener" href="${url}">Открыть PDF</a></p>`;return}
-    im.innerHTML=`<img src="${url}" alt="${esc(d.title)}">`;
+    im.innerHTML=`<img src="${url}" alt="${esc(d.title)}">`;MO.pic(im.firstChild);
     im.onclick=()=>im.classList.toggle("z");
   }).catch(e=>{console.error(e);if(my===turn)im.innerHTML="<p>Не удалось открыть — попробуй ещё раз</p>"});
 }
@@ -155,7 +155,7 @@ function edit(d,from,again){
     <div class="fld"><label for="dt">Название</label><input id="dt" value="${esc(d.title)}"></div>
     <div class="mact"><button class="btn danger left" id="ddel">${shared&&x?"Убрать отсюда":"Удалить"}</button><button class="btn" data-close>Отмена</button><button class="btn pri" id="dsave">Сохранить</button></div>`,m=>{
     m.onCancel=again;
-    m.querySelector("#dsave").onclick=()=>{const title=m.querySelector("#dt").value.trim();if(!title)return m.querySelector("#dt").focus();closeModal();save(upd("p_docs",d.id,{title}),"Сохранено").then(()=>{if(!document.querySelector(".modal,.dv"))again()})};
+    m.querySelector("#dsave").onclick=()=>{const title=m.querySelector("#dt").value.trim();if(!title)return m.querySelector("#dt").focus();closeModal();save(upd("p_docs",d.id,{title}),"Сохранено").then(()=>{if(!document.querySelector("#modalRoot .modal,.dv:not(.leaving)"))again()})};
     armDelete(m.querySelector("#ddel"),shared&&x?"Точно убрать?":"Удалить документ?",()=>{
       if(shared&&x){closeModal();return save(from.lab?upd("p_labs",x.id,{doc_ids:(x.doc_ids||[]).filter(i=>i!==d.id)}):upd("p_docs",d.id,{visit_ids:(d.visit_ids||[]).filter(i=>!here.includes(i))}),"Убрано")}
       if(noNet())return;

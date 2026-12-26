@@ -1,0 +1,26 @@
+/* Плавность: код — motion.js. Само движение — только если анимация в системе включена */
+html,body{overflow-x:clip} /* экран въезжает сбоку — страница не становится шире */
+.tabs,.seg,.pets{position:relative}
+.seg>button,.pets>button{position:relative;z-index:1}
+.tabs>button{z-index:1}
+.slider{position:absolute;left:0;top:0;z-index:0;pointer-events:none}
+.moving :is(.list,.alarm){overflow:visible}
+.moving .list>.row{background:var(--surface)} /* едет поверх соседней — буквы не смешиваются */
+.melt{position:fixed;margin:0;padding:0;z-index:4;pointer-events:none;overflow:hidden;display:block!important;border:0}
+.melt>*{width:100%;height:100%;margin:0}
+.leaving,.leaving *{pointer-events:none!important}
+@media (prefers-reduced-motion:no-preference){
+  button,.vrow,.vx{transition:background-color .12s ease-out,border-color .12s ease-out,color .12s ease-out,filter .12s ease-out,transform .14s ease-out}
+  .tabs button,.seg button,.pets button{transition:color .12s ease-out,transform .14s ease-out} /* фон — у едущей плашки */
+  button:not(:disabled):active{transform:scale(.94);transition-duration:.06s}
+  .seg button:not(:disabled):active{transform:none} /* обрезает своё содержимое: сжать — потерять нажатие у края */
+  :is(.row,.ev,.add):not(:disabled):active,:is(.vrow,.vx[data-visit]):active:not(:has(button:active)){transform:scale(.985)}
+  /* кнопка сжалась — нажатие у самого края всё равно её */
+  button:not(:disabled):active::after,:is(.vrow,.vx[data-visit]):active:not(:has(button:active))::after{content:"";position:absolute;inset:-4%}
+}
+@media (hover:hover){
+  .btn:not(:disabled,.pri):hover,.chips button:hover{border-color:var(--accent)}
+  .btn.pri:not(:disabled):hover,.sos:hover,.dv button:not(:disabled):hover{filter:brightness(1.12)}
+  .seg button:not([aria-pressed="true"]):hover{color:var(--accent)}
+  header .tabs button:not([aria-pressed="true"]):hover{color:var(--band-ink)}
+}

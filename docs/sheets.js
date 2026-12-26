@@ -260,7 +260,7 @@ function close(quiet){
   if(!quiet){render();scrollTo(0,from)}
 }
 addEventListener("popstate",()=>{if(step){step=false;if(on){clear();render();scrollTo(0,from)}}});
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&on&&!document.querySelector("#modalRoot .modal,.dv"))close()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&on&&!document.querySelector("#modalRoot .modal,.dv:not(.leaving)"))close()});
 function show(main){
   // «Потерялся» перерисовываем только картинкой: набранное в полях и курсор остаются на месте
   if(on==="lost"&&lost&&lost.id===P().id&&main.querySelector("#lostcv"))return draw(main.querySelector("#lostcv"));

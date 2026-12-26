@@ -12,7 +12,7 @@ r"""Проверки Питомцев: сами нажимают кнопки в
 import argparse, base64, datetime, functools, http.server, os, re, sys, threading, time, urllib.parse
 
 sys.stdout.reconfigure(encoding="utf-8")
-LIMIT = 240          # секунд на всё
+LIMIT = 400          # секунд на всё
 WAIT = 4000          # мс на одно действие
 DOCS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs")
 
@@ -79,6 +79,10 @@ class App:
     def click(self, sel, **k):
         self.pause()
         (self.p.locator(sel) if isinstance(sel, str) else sel).click(**k)
+
+    def still(self):
+        """дождаться конца движения: места, размеры и цвета мерить, когда экран встал"""
+        self.p.evaluate("async()=>{for(let i=0;i<60&&document.getAnimations().some(x=>x.playState=='running'&&x.effect.getTiming().duration<1000);i++)await new Promise(r=>requestAnimationFrame(r))}")
 
     def js(self, code, arg=None):
         return self.p.evaluate(code, arg)
@@ -1066,6 +1070,7 @@ def c19(a):
     a.click("#gear")
     expect(p.locator(".thm button"), "Кружков тем должно быть пять").to_have_count(5)
     size = lambda: a.js("()=>JSON.stringify(document.querySelector('.modal').getBoundingClientRect())")
+    a.still()
     was, seen, bars = size(), set(), set()
     for k in PALS:
         a.click(f".thm [data-th={k}]")
@@ -1103,6 +1108,7 @@ def c20(a):
         for k in PALS:
             a.js("k=>Themes.apply(k)", k)
             p.wait_for_timeout(30)
+            a.still()
             a.eq(a.js(READ), "", f"{name}, тема {k} — бледно")
             a.eq(a.js("()=>document.documentElement.scrollWidth<=innerWidth"), True, f"{name}, тема {k} — экран едет вбок")
     for t in ("today", "weight", "food", "profile", "health"):
@@ -1116,6 +1122,152 @@ def c20(a):
     a.click(".modal [data-close]")
     a.click("#sos")
     look("Срочно")
+
+
+def c21(a):
+    p = a.p
+    phone = p.viewport_size["width"] < 600
+    # каждое движение записываем: что двигалось, откуда и сколько миллисекунд
+    SPY = """()=>{window.AN=[];const f=Element.prototype.animate;Element.prototype.animate=function(k,o){
+        AN.push({c:this.className.baseVal??this.className,id:this.id,t:(k[0]&&k[0].transform)||'',o:k[0]&&k[0].opacity,ms:o.duration});return f.apply(this,arguments)}}"""
+    LEFT = "()=>document.querySelectorAll('.slider,.melt,.leaving,.moving').length"
+    a.js("()=>{DB.p_pets[0].show_proc=true}")
+    a.js(SPY)
+
+    def did(code, wait=0):
+        """нажать и вернуть движения, которые начались"""
+        a.pause()
+        a.js("()=>{AN.length=0}")
+        a.js(code)
+        if wait:
+            p.wait_for_timeout(wait)
+        return a.js("()=>AN")
+
+    def clean():
+        a.eq(lambda: a.js(LEFT), 0, "После движения остались следы")
+    press = lambda s: "()=>{document.querySelector(%r).click()}" % s
+    a.step("вкладки: выделение едет, экран въезжает со своей стороны, вбок не едет")
+    for t, side in (("weight", 32), ("today", -32)):
+        an = did(press(f".tabs [data-tab={t}]"))
+        a.eq(sum(x["c"] == "slider" for x in an), 1, "Выделение вкладки не едет")
+        a.eq(any(x["t"] == f"translateX({side}px)" for x in an), True, f"«{t}» въезжает не с той стороны")
+        a.eq(a.js("()=>document.documentElement.scrollWidth<=innerWidth"), True, "Экран едет вбок")
+        p.wait_for_timeout(260)
+        clean()
+    a.step("подвкладки Здоровья: ряд кнопок стоит, въезжает только то, что под ним")
+    tab(a, "health")
+    p.wait_for_timeout(260)
+    an = did(press('[data-htab="vax"]'))
+    a.eq((sum(x["c"] == "slider" for x in an), any("seg h" in x["c"] for x in an), any(x["t"] == "translateX(32px)" for x in an)), (1, False, True), "Подвкладки")
+    a.step("быстрые нажатия не теряются, нажатие во время движения работает")
+    a.js("()=>{for(const t of ['food','weight','profile','today','food'])document.querySelector(`.tabs [data-tab=${t}]`).click();document.querySelector('.tabs [data-tab=weight]').click();document.querySelector('[data-act=newweight]').click()}")
+    a.eq(a.js("()=>[document.querySelector('.tabs [aria-pressed=true]').dataset.tab,!!document.querySelector('#modalRoot #wk')]"), ["weight", True], "Быстрые нажатия потерялись")
+    a.step("окно закрывается: убрано сразу, под тающей копией всё нажимается")
+    p.wait_for_timeout(300)
+    a.eq(a.js("""()=>{document.querySelector('#modalRoot [data-close]').click();const l=document.querySelector('.leaving');
+        const e=document.elementFromPoint(innerWidth/2,innerHeight/2);return [!!document.querySelector('#modalRoot .modal'),!!l,l.querySelectorAll('[id],[data-close]').length,!!e.closest('.leaving')]}"""),
+         [False, True, 0, False], "Закрытие окна")
+    p.wait_for_timeout(260)
+    clean()
+    a.step("новый вес: строка проявляется, остальные съезжают")
+    a.click("[data-act=newweight]")
+    p.locator("#wk").fill("4,5")
+    p.locator("#wd").fill(day())
+    a.js("()=>{AN.length=0}")
+    a.click("#wsave")
+    expect(p.locator(".wl .row").first, "Вес не записался").to_contain_text("4,5 кг")
+    a.eq(lambda: a.js("()=>AN.some(x=>x.c==='row'&&x.o===0&&x.ms===180)&&AN.some(x=>x.c==='row'&&/^translate/.test(x.t))"), True, "Новая строка не проявилась или соседние не съехали")
+    p.wait_for_timeout(400)
+    a.step("удалили — строка тает")
+    a.click(p.locator(".wl .row").first)
+    a.click("#wdel")
+    a.pause()
+    a.js("()=>{AN.length=0}")
+    a.click("#wdel")
+    a.eq(lambda: a.js("()=>AN.some(x=>/melt/.test(x.c))"), True, "Удалённая строка не растаяла")
+    p.wait_for_timeout(400)
+    clean()
+    a.step("отметка: галочка откликается, строка на месте, задача отмечена один раз")
+    tab(a, "today")
+    p.wait_for_timeout(300)
+    row = p.locator(".sec [data-done]").first
+    tid, y = row.get_attribute("data-done"), row.bounding_box()["y"]
+    n = a.logs(tid)
+    a.js("()=>{AN.length=0}")
+    a.click(row)
+    un = p.locator(f'[data-undo="{tid}"]').first
+    expect(un, "Не отметилось").to_be_visible()
+    a.eq(lambda: a.js("()=>AN.some(x=>x.c==='ck on'&&/scale/.test(x.t))"), True, "Галочка не откликнулась")
+    p.wait_for_timeout(300)
+    a.eq((a.logs(tid) - n, abs(un.bounding_box()["y"] - y) < 60), (1, True), "Отметка")
+    a.click(un)
+    expect(p.locator(f'[data-done="{tid}"]').first, "Отметка не снялась").to_be_visible()
+    a.step("корм открывается из своей картинки")
+    tab(a, "food")
+    p.wait_for_timeout(300)
+    an = did(press("[data-period]"))
+    a.eq(any("modal" in x["c"] and "scale(.8)" in x["t"] for x in an), True, "Окно не из картинки")
+    a.eq(a.js("()=>{const m=document.querySelector('#modalRoot .modal');return m.style.transformOrigin!==''}"), True, "Окно открывается не от картинки")
+    a.click("#modalRoot [data-close]")
+    a.step("документ открывается из 📄, картинка проявляется, закрывается сразу")
+    health(a, "vet")
+    p.wait_for_timeout(300)
+    a.js("()=>{AN.length=0}")
+    a.click(p.locator("[data-doc]", has_text="2 документа"))
+    expect(p.locator(".dv .im img"), "Документ не открылся").to_have_count(1)
+    a.eq(lambda: a.js("()=>AN.some(x=>x.c==='dv'&&x.t==='scale(.8)')&&AN.some(x=>x.c===''&&x.ms===220)"), True, "Просмотр документа без движения")
+    a.click('.dv [data-n="1"]')
+    a.eq(p.locator(".dv").count(), 1, "Два просмотра сразу")
+    a.click(".dv [data-x]")
+    expect(p.locator(".dv"), "Просмотр не закрылся").to_have_count(0)
+    a.step("поиск: пока печатают, ничего не двигается")
+    p.locator("#q").focus()
+    an = did("()=>{const q=document.querySelector('#q');q.value='а';q.dispatchEvent(new Event('input',{bubbles:true}));return PETS_T.load()}", 200)
+    a.eq([x for x in an if x["ms"] != 180 or "toast" not in x["c"]], [], "Экран двигается при наборе")
+    a.js("()=>{const q=document.querySelector('#q');q.value='';q.dispatchEvent(new Event('input',{bubbles:true}));q.blur()}")
+    a.step("«Срочно» и «Сводка»: въезжает и уезжает, кнопки внизу телефона стоят")
+    a.click("#sos")
+    p.wait_for_timeout(260)
+    a.click("[data-sheet=back]")
+    p.wait_for_timeout(260)
+    tab(a, "profile")
+    p.wait_for_timeout(260)
+    a.js("()=>document.querySelector('[data-sheet=sum]').click()")
+    xb = "()=>document.querySelector('.xb').getBoundingClientRect().bottom"
+    if phone:
+        a.eq(a.js(xb), a.js("()=>innerHeight"), "Кнопки сводки прыгают")
+    a.js("()=>document.querySelector('[data-sheet=back]').click()")
+    a.eq(a.js("()=>!!document.querySelector('.pcard')"), True, "Не вернулось в Профиль")
+    if not phone:
+        a.step("нажатие у самого края кнопки не теряется")
+        tab(a, "weight")
+        p.wait_for_timeout(300)
+        b = p.locator("[data-act=newweight]").bounding_box()
+        a.pause()
+        p.mouse.move(b["x"] + 1.5, b["y"] + b["height"] / 2)
+        p.mouse.down()
+        p.wait_for_timeout(200)
+        p.mouse.up()
+        expect(p.locator("#wk"), "Нажатие у края потерялось").to_be_visible()
+        a.click("#modalRoot [data-close]")
+    p.wait_for_timeout(300)
+    clean()
+    a.step("анимация в системе выключена — движения нет")
+    p.emulate_media(reduced_motion="reduce")
+    an = did("()=>{document.querySelector('.tabs [data-tab=food]').click();document.querySelector('[data-period]').click();document.querySelector('#modalRoot [data-close]').click();document.querySelector('.tabs [data-tab=today]').click()}", 100)
+    a.eq((an, a.js(LEFT)), ([], 0), "Движение при выключенной анимации")
+    p.emulate_media(reduced_motion="no-preference")
+    a.step("движение сломалось — вес всё равно записан")
+    a.js("()=>{Element.prototype.animate=()=>{throw new Error('проба')}}")
+    weigh(a, "4,6")
+    a.eq(lambda: base(a, "DB.p_weights.some(w=>+w.kg===4.6)"), True, "Вес не записался")
+    a.bad[:] = [x for x in a.bad if "проба" not in x]
+    a.step("motion.js не загрузился — всё работает")
+    p.route("**/motion.js", lambda r: r.abort())
+    p.reload()
+    expect(p.locator("#main .row").first, "Без motion.js не открылось").to_be_visible()
+    weigh(a, "4,7")
+    a.eq(lambda: base(a, "DB.p_weights.some(w=>+w.kg===4.7)"), True, "Без motion.js вес не записался")
 
 
 CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.html?test"), ("Со связью: отметки, вес, корм", c2, 1200, 900, "/test"),
@@ -1133,7 +1285,8 @@ CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.htm
           ("«Сегодня» по часам, ответ на «Нет связи»", c17, 375, 812, "/test"),
           ("Лекарство — обычная задача, доза своим днём", c18, 375, 812, "/test"),
           ("Темы: выбор, память, без связи", c19, 375, 812, "/test"), ("Темы: всё читается — телефон", c20, 375, 812, "/test"),
-          ("Темы: всё читается — ПК", c20, 1200, 900, "/test")]
+          ("Темы: всё читается — ПК", c20, 1200, 900, "/test"),
+          ("Плавность — телефон", c21, 375, 812, "/test"), ("Плавность — ПК", c21, 1200, 900, "/test")]
 
 
 # ---------------- запуск ----------------

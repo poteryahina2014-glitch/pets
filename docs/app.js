@@ -9,6 +9,8 @@ const ls={get(k,d){try{const v=localStorage.getItem("pets:"+k);return v==null?d:
 const KINDS={cat:{icon:"🐱",name:"Кот",def:"Котик"},bird:{icon:"🦜",name:"Птица",def:"Попугай"}};
 const UNITS=["табл.","г","мл","капли","шт.","пипетка"];
 const PTYPES=["food","litter","other"];
+// плавность — motion.js; не загрузилась — всё работает без неё
+if(!window.MO){const no=()=>{},rm=el=>el.remove();window.MO={before:no,after:no,opened:no,closed:no,viewed:no,unviewed:rm,pic:no,toastIn:no,toastOut:rm}}
 
 /* ---------- даты: строки 'YYYY-MM-DD' в местном времени ---------- */
 const pad=n=>String(n).padStart(2,"0");
@@ -224,6 +226,12 @@ async function undo(t){await save(wr(sb.rpc("undo_last",{p_task:t.id})),"Отм�
 /* ---------- отрисовка ---------- */
 function render(){
   if(!user||!S)return;
+  const mw=MO.before(main);
+  draw();
+  const f=document.activeElement;
+  MO.after(main,mw,{tab,sheet:P()&&X().on()||"",pet:pets().findIndex(x=>x.id===petId),htab:hTab,range:wRange,typing:main.contains(f)&&f.matches("input,textarea,select")});
+}
+function draw(){
   const p=P();
   if(p&&p.id!==petId){petId=p.id;ls.set("pet",petId)}
   document.querySelectorAll(".tabs button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.tab===tab));
@@ -1001,14 +1009,14 @@ function exportFile(){
 
 /* ---------- окна ---------- */
 function openModal(html,init){
-  const root=$("#modalRoot");
+  const root=$("#modalRoot"),had=!!root.firstChild;
   root.innerHTML=`<div class="ov"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
   const ov=root.firstChild,m=ov.firstChild;
   // набрала что-то — щелчок мимо окна его не закрывает (терялся текст), Esc спрашивает
   m.addEventListener("input",()=>m.dataset.dirty="1");
   ov.addEventListener("click",e=>{if(e.target.closest("[data-close]")||(e.target===ov&&!m.dataset.dirty))cancelModal(m)});
   document.addEventListener("keydown",escClose);
-  init&&init(m);fitModal(m);return m;
+  init&&init(m);fitModal(m);MO.opened(ov,m,had);return m;
 }
 /* Окно .fixed — высота по содержимому, замеренная при открытии (а не 760 px с пустым местом внизу).
    Дальше от нажатий не меняется: поле «по расписанию» держит место через visibility, лишнее прокручивается внутри. */
@@ -1029,11 +1037,11 @@ function cancelModal(m){closeModal();if(m&&m.onCancel)m.onCancel()}
 // окно закрылось от первого нажатия — второе из быстрой пары не должно попасть в строку под ним (открывало чужой приём)
 let closedAt=0;
 document.addEventListener("click",e=>{if(e.detail>1&&Date.now()-closedAt<600){e.stopPropagation();e.preventDefault()}},true);
-function closeModal(){if($("#modalRoot").firstChild)closedAt=Date.now();$("#modalRoot").innerHTML="";document.removeEventListener("keydown",escClose)}
+function closeModal(){if($("#modalRoot").firstChild)closedAt=Date.now();MO.closed($("#modalRoot").firstChild);$("#modalRoot").innerHTML="";document.removeEventListener("keydown",escClose)}
 // второе нажатие — не раньше 0,8 с: двойной щелчок по «Удалить» удалял сразу
 function armDelete(btn,text,fn){btn.onclick=()=>{if(btn.dataset.armed){if(Date.now()-btn.dataset.armed>800)fn();return}btn.dataset.armed=Date.now();btn.textContent=text;btn.classList.add("armed")}}
 let tt=null;
-function toast(msg,ms){let el=$(".toast");if(!el){el=document.createElement("div");el.className="toast";el.setAttribute("role","status");document.body.appendChild(el)}el.textContent=msg;clearTimeout(tt);tt=setTimeout(()=>el.remove(),ms||(/^Не удалось/.test(msg)?7000:2600))}
+function toast(msg,ms){let el=$(".toast");const isNew=!el;if(!el){el=document.createElement("div");el.className="toast";el.setAttribute("role","status");document.body.appendChild(el)}el.textContent=msg;clearTimeout(tt);MO.toastIn(el,isNew);tt=setTimeout(()=>MO.toastOut(el),ms||(/^Не удалось/.test(msg)?7000:2600))}
 
 /* ---------- щелчки ---------- */
 const byId=(list,id)=>list.find(x=>x.id===id);
