@@ -44,6 +44,8 @@ html{background:var(--bg)}
 
 :root :is(.btn,.add,.seg,.seg button,.fld input,.fld select,.fld textarea,.find input){border-radius:6px}
 :root .row .ic{border-radius:50%}
+:root .add{background:var(--surface);border-color:color-mix(in srgb,var(--muted) 60%,transparent)}
+:root .add:hover{border-color:var(--accent);background:var(--accent-soft)}
 
 /* Тема в ⚙ (themes.js): кружки, выбранный — обведён; высота одна — название в две строки окно не растягивает */
 .thmrow{display:flex;align-items:center;gap:12px;height:40px}
