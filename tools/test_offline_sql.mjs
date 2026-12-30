@@ -13,6 +13,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const mine = 'Питомцы\\supabase\\006_offline.sql', U = '00000000-0000-0000-0000-0000000000aa';
 const med12 = 'Питомцы\\supabase\\012_med_task.sql'; // лекарства — обычные задачи; BEZ12=1 — без него (должно быть красным)
 const files = [...readJournal().filter(f => f !== med12), ...(process.env.BEZ12 ? [] : [med12])];
+const live13 = 'Питомцы\\supabase\\013_scheme_live.sql'; // правка схемы меняет идущий круг; BEZ13=1 — без него (должно быть красным)
+if (!process.env.BEZ13 && !files.includes(live13)) files.push(live13);
+if (process.env.BEZ13 && files.includes(live13)) files.splice(files.indexOf(live13), 1);
 const db = await buildSchema(files.flatMap(f => f === mine ? (process.env.BEZ6 ? [] : [mine, mine]) : process.env.BEZ6 && f.endsWith('007_health.sql') ? [] : [f])); // дважды: повторный запуск не ломает
 await db.exec(`insert into auth.users(id, email) values ('${U}', 'a@a'); select set_config('request.jwt.claims', '{"sub":"${U}"}', false); set role authenticated;`);
 const q = async (s, p) => (await db.query(s, p)).rows;
@@ -178,7 +181,7 @@ for (let k = 0; k < RUNS && diff < 3; k++) {
   };
   for (let i = 0; i < 28; i++) {
     if (rnd(5) === 0 && day < 0) day++;
-    const at = AGO(-day, i - 30), live = T.tasks.filter(x => !x.done_on && x.due_date && x.kind !== 'event'), kind = rnd(17);
+    const at = AGO(-day, i - 30), live = T.tasks.filter(x => !x.done_on && x.due_date && x.kind !== 'event'), kind = rnd(19);
     const one1 = tb => pick(T[tb]);
     let op, x;
     if (kind === 0) op = ins('p_visits', { pet_id: pid, day: D(day), reason: pick(['Анализ', null]), clinic: pick(['Айболит', null]), next_on: pick([null, D(day + rnd(80))]), next_why: pick([null, 'контроль']), prep_days: pick([30, 0, 5]) }, at);
@@ -188,6 +191,16 @@ for (let k = 0; k < RUNS && diff < 3; k++) {
     else if (kind === 4) op = ins('p_meds', { pet_id: pid, name: 'Лек' + i, unit: 'мл', amount: pick([0.5, 1, 1.25, 10]), times: pick([['09:00'], ['09:00', '21:00'], ['08:00', '14:00', '20:00']]), every_days: pick([1, 1, 2, 3]), start_on: D(day - rnd(4)), end_on: D(day + rnd(8)) }, at);
     else if (kind === 5 && (x = one1('p_meds'))) op = upd('p_meds', x.id, pick([{ stopped_on: x.start_on > D(day) ? x.start_on : D(day) }, { end_on: D(day + 9), stopped_on: null }, { times: ['10:00'] }, { times: ['07:00', '19:00'] }, { amount: 3 }, { every_days: 2 }, { name: 'Нов' + i }, { note: 'з' }]), at);
     else if (kind === 6) op = ins('p_schemes', { pet_id: pid, name: 'Схема' + i, steps: pick([[{ t: 'От блох', gap: 0 }, { t: 'От глистов', gap: 7 }, { t: 'Прививка', gap: 10 }], [{ t: 'Капли', gap: 0 }]]), repeat_months: pick([null, 1, 12]), prep_days: pick([0, 5, 30]), remind_days: pick([7, 0, 3]) }, at);
+    else if (kind >= 17 && (x = pick(T.p_schemes.filter(s => T.p_runs.some(r => r.scheme_id === s.id))) || one1('p_schemes'))) { // правка схемы: добавить, убрать, переименовать, переставить шаг, другой интервал
+      const st = structuredClone(x.steps), at1 = rnd(st.length + 1), at2 = rnd(st.length);
+      const how = rnd(6);
+      if (how < 2) st.splice(at1, 0, { t: pick(['Новый' + i, 'Капли']), gap: rnd(9) });
+      else if (how === 2 && st.length > 1) st.splice(at2, 1);
+      else if (how === 3) st[at2].t = 'Имя' + i;
+      else if (how === 4) st[at2].gap = rnd(15);
+      else st.push(st.shift());
+      op = upd('p_schemes', x.id, { steps: st, ...pick([{}, {}, { name: 'Схема-' + i }, { remind_days: pick([0, 3, 7]) }, { prep_days: pick([0, 5, 30]) }]) }, at);
+    }
     else if (kind === 7 && (x = one1('p_schemes'))) op = ins('p_runs', { pet_id: pid, scheme_id: x.id, name: x.name, start_on: D(day + rnd(12) - 3) }, at);
     else if (kind === 8 && (x = one1('p_runs'))) op = upd('p_runs', x.id, { start_on: D(day + rnd(20)) }, at);
     else if (kind === 9 && (x = pick(live))) op = upd('tasks', x.id, { due_date: D(day + rnd(20)) }, at);

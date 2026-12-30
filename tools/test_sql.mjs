@@ -7,7 +7,8 @@ import { buildSchema, readJournal } from '../../1. Общее/База/local.mjs
 // вся общая база по журналу «Запущено.txt» + 006; BEZ5=1 / BEZ6=1 — без этих файлов (проверки должны краснеть / остаться зелёными)
 const six = 'Питомцы\\supabase\\006_offline.sql', U = '00000000-0000-0000-0000-0000000000aa';
 const med12 = 'Питомцы\\supabase\\012_med_task.sql'; // запускается ниже: сначала — курсы, заведённые до него
-const db = await buildSchema(readJournal().filter(f => f !== med12 && !(process.env.BEZ5 && f.endsWith('005_no_resurrect.sql')) && !(process.env.BEZ6 && (f === six || f.endsWith('007_health.sql')))));
+const live13 = 'Питомцы\\supabase\\013_scheme_live.sql'; // запускается ниже: сначала — круг, начатый до него; BEZ13=1 — без него (должно быть красным)
+const db = await buildSchema(readJournal().filter(f => f !== med12 && f !== live13 && !(process.env.BEZ5 && f.endsWith('005_no_resurrect.sql')) && !(process.env.BEZ6 && (f === six || f.endsWith('007_health.sql')))));
 await db.exec(`insert into auth.users(id, email) values ('${U}', 'a@a'); select set_config('request.jwt.claims', '{"sub":"${U}"}', false); set role authenticated;
 insert into sections(name, space, position) values ('Питомцы', 'personal', 1);`);
 
@@ -190,6 +191,47 @@ const rM = (await one(`insert into p_runs(pet_id, scheme_id, name, start_on) val
 await q(`update p_runs set start_on = $2 where id = $1`, [rM, D(10)]);
 a = await q(`select t.title, t.due_date::text d from p_steps s join tasks t on t.id = s.task_id where s.run_id = $1 order by s.idx`, [rM]);
 t('Сдвинула начало круга → задачи шагов на новых датах', a.length === 2 && a[0].d === D(10) && a[1].d === D(15), a);
+
+// ---------- правка схемы меняет идущий круг (013) ----------
+{
+  const js = l => JSON.stringify(l.map(([t, gap]) => ({ t, gap })));
+  const edit = (id, l, more = '') => q(`update p_schemes set steps = $2${more} where id = $1`, [id, js(l)]);
+  const start = async (l, months = 11, prep = 0) => { const sc = await scheme(l, months, prep);
+    return [sc, (await one(`insert into p_runs(pet_id, scheme_id, name, start_on) values ($1, $2, 'Вакцинация', $3) returning id`, [pet, sc, D(1)])).id]; };
+  const view = async r => (await steps(r)).map(x => `${x.title}${x.done ? '✓' : ''} ${x.due}`).join(' | ');
+  const done = async (r, i, day) => q(`update tasks set done_on = $2 where id = $1`, [(await steps(r))[i].task_id, day]);
+  const base = [['Анализ', 0], ['Результаты', 5], ['Блохи', 3], ['Прививка', 10]];
+  const more = [['Анализ', 0], ['Результаты', 5], ['Блохи', 3], ['Глисты', 4], ['Прививка', 10]];
+  // круг начат и схема исправлена ДО обновления — как у Юли
+  const [s1, r1] = await start(base);
+  await done(r1, 0, D(1)); await done(r1, 1, D(6)); await done(r1, 2, D(9));
+  await edit(s1, more);
+  if (!process.env.BEZ13) { await db.exec('reset role');
+    const sql = fs.readFileSync(new URL('../supabase/013_scheme_live.sql', import.meta.url), 'utf8');
+    await db.exec(sql); await db.exec(sql); await db.exec('set role authenticated'); }
+  let v = await steps(r1);
+  t('Схему исправили раньше → обновление само добавило шаг, сделанные целы, прививка сдвинулась', await view(r1) === `Анализ✓ ${D(1)} | Результаты✓ ${D(6)} | Блохи✓ ${D(9)} | Глисты ${D(13)} | Прививка ${D(23)}`, await view(r1));
+  t('…у нового шага есть задача с тем же сроком, лишних нет', v.length === 5 && v.every(x => x.task_id && x.tdue === x.due), v);
+  await edit(s1, more);
+  t('Сохранили схему без изменений → круг прежний', JSON.stringify(await steps(r1)) === JSON.stringify(v), await view(r1));
+  await q(`update tasks set due_date = $2 where id = $1`, [v[4].task_id, D(30)]);
+  await edit(s1, more.map(x => x[0] === 'Глисты' ? ['Таблетка от глистов', 4] : x));
+  t('Прививку перенесли вручную, другой шаг переименовали → перенос цел, название новое и в задаче', await view(r1) === `Анализ✓ ${D(1)} | Результаты✓ ${D(6)} | Блохи✓ ${D(9)} | Таблетка от глистов ${D(13)} | Прививка ${D(30)}`
+    && (await one(`select title from tasks where id = $1`, [v[3].task_id])).title === 'Таблетка от глистов', await view(r1));
+  await edit(s1, base);
+  t('Несделанный шаг убрали → его нет и в «Задачах»', (await steps(r1)).length === 4 && (await q(`select 1 from tasks where id = $1`, [v[3].task_id])).length === 0, await view(r1));
+  await edit(s1, [['Осмотр', 0], ...base]);
+  t('Новый шаг раньше сделанных → в этот круг не попал', (await steps(r1)).length === 4, await view(r1));
+  await edit(s1, [['Результаты', 0], ...base.slice(2)]);
+  t('Сделанный шаг убрали из схемы → в круге он остался', (await steps(r1)).length === 4 && (await steps(r1))[0].done === D(1), await view(r1));
+  await done(r1, 3, D(30));
+  const next = await one(`select id from p_runs where prev_run = $1`, [r1]);
+  t('Круг закончен → новый по исправленной схеме, прививка через 11 месяцев', next && (await steps(next.id)).length === 3
+    && (await steps(next.id))[2].due === (await one(`select ($1::date + interval '11 months')::date::text d`, [D(30)])).d, next && await view(next.id));
+  const was = await view(r1);
+  await edit(s1, more);
+  t('Законченный круг правка схемы не трогает', await view(r1) === was, await view(r1));
+}
 
 console.log(`\nПроверок ${n}, ${bad ? 'ПЛОХО ' + bad : 'все прошли'}.`);
 process.exit(bad ? 1 : 0);

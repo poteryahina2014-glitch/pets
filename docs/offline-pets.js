@@ -1,7 +1,7 @@
 // Работа без интернета: что особенного у Питомцев. Общий механизм — offline.js (общий файл, здесь не менять).
 // uid, say и reload добавляет app.js.
 //
-// Задачи по приёмам, корму, лекарствам и схемам создаёт база (триггеры supabase/001–006). Без связи то же самое считается здесь,
+// Задачи по приёмам, корму, лекарствам и схемам создаёт база (триггеры supabase/001–006, 012, 013). Без связи то же самое считается здесь,
 // с теми же номерами задач (derive = p_derive из 006): отметка дозы, поставленная без связи, потом попадает в ту же задачу.
 // Меняешь триггер — поменяй и тут. Совпадают ли — проверяет tools/test_offline_sql.mjs (настоящий SQL против этого файла).
 const OFF_PETS = (() => {
@@ -149,11 +149,10 @@ const OFF_PETS = (() => {
   // ---------- схемы ----------
   const stepsOf = (t, r) => t.p_steps.filter(s => s.run_id === r.id).sort((a, b) => a.idx - b.idx);
   function recalc(t, c, r) { // p_run_recalc
-    let base = r.start_on, all = true, last = null, total = 0, moved = false;
+    let base = r.start_on, all = true, last = null, moved = false;
     const st = stepsOf(t, r);
-    st.forEach((s, i) => {
+    st.forEach(s => {
       let due = addDays(base, s.gap || 0), done = nul(s.done_on);
-      if (i) total += s.gap || 0;
       const x = find(t.tasks, s.task_id);
       if (x) {
         done = nul(x.done_on);
@@ -170,6 +169,7 @@ const OFF_PETS = (() => {
     const sc = find(t.p_schemes, r.scheme_id);
     if (all && sc && sc.repeat_months) {
       if (!t.p_runs.some(n => n.prev_run === r.id)) {
+        const total = (sc.steps || []).slice(1).reduce((a, s) => a + Math.max(+s.gap || 0, 0), 0); // длина круга — по схеме
         let id = derive(r.id, 40);
         if (find(t.p_runs, id)) id = crypto.randomUUID();
         const n = { id, pet_id: r.pet_id, scheme_id: r.scheme_id, name: r.name, start_on: addDays(addMonths(last, sc.repeat_months), -total), prev_run: r.id, prep_task: null, prep_on: null, created_at: c.at };
@@ -187,6 +187,56 @@ const OFF_PETS = (() => {
     }
     recalc(t, c, r);
     prep(t, c, r, true);
+  }
+  function syncRun(t, c, r, was, sc) { // p_run_sync (013): идущий круг — под исправленную схему
+    const a = stepsOf(t, r), b = (sc.steps || []).map(s => ({ t: s.t ?? 'Шаг', gap: Math.max(+s.gap || 0, 0) }));
+    if (!a.length || !b.length || a.every(s => s.done_on)) return;
+    const ma = a.map(() => -1), mb = b.map(() => -1); // кто есть кто: по названию, затем по месту (переименовали)
+    b.forEach((x, i) => { const j = a.findIndex((s, k) => ma[k] < 0 && s.title === x.t); if (j >= 0) { ma[j] = i; mb[i] = j; } });
+    for (let i = 0; i < Math.min(a.length, b.length); i++) if (ma[i] < 0 && mb[i] < 0) { ma[i] = i; mb[i] = i; }
+    let base = r.start_on, lastDone = -1, pos = -1;
+    const hand = a.map((s, j) => { // срок стоит не там, где его поставил бы расчёт, — перенесли вручную
+      const h = !s.done_on && ma[j] >= 0 && b[ma[j]].gap === s.gap && nul(s.due_on) !== addDays(base, s.gap);
+      base = s.done_on || s.due_on;
+      if (s.done_on) lastDone = Math.max(lastDone, ma[j]);
+      return h;
+    });
+    const list = [];
+    a.forEach((s, j) => {
+      const i = ma[j];
+      if (i >= 0) pos = i;
+      if (i < 0 && !s.done_on) { t.p_steps = t.p_steps.filter(x => x !== s); dropTask(t, s.task_id); return; }
+      list.push([i >= 0 ? pos : pos + 0.5, s]);
+      if (i < 0) return;
+      if (!s.done_on && s.title !== b[i].t) {
+        const x = find(t.tasks, s.task_id);
+        if (x && x.title === s.title) setTask(x, { title: b[i].t });
+        s.title = b[i].t;
+      }
+      s.gap = b[i].gap;
+    });
+    b.forEach((x, i) => {
+      if (mb[i] >= 0 || i < lastDone) return; // новый шаг раньше сделанных — только в следующий круг
+      let id = null;
+      for (let n = 0; n < 10 && !id; n++) { const v = derive(r.id, 100 + i, null, n); if (!find(t.p_steps, v)) id = v; }
+      id = id || crypto.randomUUID();
+      const s = { id, run_id: r.id, idx: 1000 + i, title: x.t, gap: x.gap, due_on: null, done_on: null,
+        task_id: putTask(t, c, tid(t, id, 20, null), kind(t, r.pet_id), x.t, r.name, r.start_on, sc.remind_days ?? 7) };
+      t.p_steps.push(s);
+      list.push([i, s]);
+    });
+    list.sort((x, y) => x[0] - y[0]).forEach(([, s], i) => { s.idx = i; });
+    const open = () => stepsOf(t, r).map(s => find(t.tasks, s.task_id)).filter(x => x && !x.done_on);
+    if (sc.name !== was.name) {
+      for (const x of [...open(), find(t.tasks, r.prep_task)]) if (x && !x.done_on && x.notes === was.name) setTask(x, { notes: sc.name });
+      if (r.name === was.name) r.name = sc.name;
+    }
+    if (nul(sc.remind_days) !== nul(was.remind_days)) for (const x of open()) setTask(x, { remind_days: (sc.remind_days ?? 7) || null });
+    a.forEach((s, j) => { if (!s.done_on) s.due_on = hand[j] ? '1900-01-01' : null; }); // recalc оставит перенесённые на месте
+    recalc(t, c, r);
+    prep(t, c, r, false);
+    const st = stepsOf(t, r), last = st[st.length - 1], x = find(t.tasks, r.prep_task);
+    if (x && !x.done_on && !last.done_on && /^Записаться: /.test(x.title)) setTask(x, { title: `Записаться: ${r.name} (${last.title.toLowerCase()} ${ddmm(last.due_on)})` });
   }
   function prep(t, c, r, fresh) { // p_run_prep
     const st = stepsOf(t, r), last = st[st.length - 1], sc = find(t.p_schemes, r.scheme_id);
@@ -216,6 +266,7 @@ const OFF_PETS = (() => {
   const stepRun = (t, task) => { const s = t.p_steps.find(s => s.task_id === task); return s && find(t.p_runs, s.run_id); };
 
   const ctx = op => ({ day: iso(new Date(op.at)), at: new Date(op.at).toISOString() });
+  const now = c => ({ ...c, day: iso(new Date()) }); // правку задачи и шага база считает своим «сегодня»: p_guard на них не стоит
   const has = (op, ...cols) => op.kind !== 'update' || cols.some(k => k in op.set);
   const write = ['insert', 'update', 'delete'];
   const TABLES = ['p_weights', 'p_periods', 'p_visits', 'p_notes', 'p_meds', 'p_schemes', 'p_runs', 'p_steps', 'p_blocks', 'p_labs', 'p_docs'];
@@ -253,13 +304,15 @@ const OFF_PETS = (() => {
       if (table === 'tasks') {
         taskRules(was, row);
         const r = was && has(op, 'done_on', 'due_date') && stepRun(t, row.id);
-        if (r) recalc(t, c, r);
+        if (r) recalc(t, now(c), r);
       } else if (table === 'p_visits') visit(t, c, was, row);
       else if (table === 'p_periods') period(t, c, was, row);
       else if (table === 'p_meds') { if (has(op, 'name', 'unit', 'amount', 'times', 'every_days', 'start_on', 'end_on', 'stopped_on', 'pet_id')) med(t, c, was, row); } else if (table === 'p_runs') {
         if (!was) init(t, c, row);
         else if (has(op, 'start_on')) { recalc(t, c, row); prep(t, c, row, true); }
-      } else if (table === 'p_steps' && was && has(op, 'done_on', 'gap')) { const r = find(t.p_runs, row.run_id); if (r) recalc(t, c, r); }
+      } else if (table === 'p_schemes') {
+        if (was && has(op, 'name', 'steps', 'remind_days', 'prep_days')) for (const r of t.p_runs.filter(r => r.scheme_id === row.id)) if (t.p_runs.includes(r)) syncRun(t, c, r, was, row);
+      } else if (table === 'p_steps' && was && has(op, 'done_on', 'gap')) { const r = find(t.p_runs, row.run_id); if (r) recalc(t, now(c), r); }
       return row;
     },
     // Удаление: что уходит вместе с записью
