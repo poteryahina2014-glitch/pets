@@ -7,8 +7,9 @@ import { buildSchema, readJournal } from '../../1. Общее/База/local.mjs
 // вся общая база по журналу «Запущено.txt» + 006; BEZ5=1 / BEZ6=1 — без этих файлов (проверки должны краснеть / остаться зелёными)
 const six = 'Питомцы\\supabase\\006_offline.sql', U = '00000000-0000-0000-0000-0000000000aa';
 const med12 = 'Питомцы\\supabase\\012_med_task.sql'; // запускается ниже: сначала — курсы, заведённые до него
+const hand14 = 'Питомцы\\supabase\\014_step_hand.sql'; // запускается ниже, после 013; BEZ14=1 — без него (должно быть красным)
 const live13 = 'Питомцы\\supabase\\013_scheme_live.sql'; // запускается ниже: сначала — круг, начатый до него; BEZ13=1 — без него (должно быть красным)
-const db = await buildSchema(readJournal().filter(f => f !== med12 && f !== live13 && !(process.env.BEZ5 && f.endsWith('005_no_resurrect.sql')) && !(process.env.BEZ6 && (f === six || f.endsWith('007_health.sql')))));
+const db = await buildSchema(readJournal().filter(f => f !== med12 && f !== live13 && f !== hand14 && !(process.env.BEZ5 && f.endsWith('005_no_resurrect.sql')) && !(process.env.BEZ6 && (f === six || f.endsWith('007_health.sql')))));
 await db.exec(`insert into auth.users(id, email) values ('${U}', 'a@a'); select set_config('request.jwt.claims', '{"sub":"${U}"}', false); set role authenticated;
 insert into sections(name, space, position) values ('Питомцы', 'personal', 1);`);
 
@@ -208,7 +209,9 @@ t('Сдвинула начало круга → задачи шагов на н�
   await edit(s1, more);
   if (!process.env.BEZ13) { await db.exec('reset role');
     const sql = fs.readFileSync(new URL('../supabase/013_scheme_live.sql', import.meta.url), 'utf8');
-    await db.exec(sql); await db.exec(sql); await db.exec('set role authenticated'); }
+    await db.exec(sql); await db.exec(sql);
+    if (!process.env.BEZ14) { const h = fs.readFileSync(new URL('../supabase/014_step_hand.sql', import.meta.url), 'utf8'); await db.exec(h); await db.exec(h); }
+    await db.exec('set role authenticated'); }
   let v = await steps(r1);
   t('Схему исправили раньше → обновление само добавило шаг, сделанные целы, прививка сдвинулась', await view(r1) === `Анализ✓ ${D(1)} | Результаты✓ ${D(6)} | Блохи✓ ${D(9)} | Глисты ${D(13)} | Прививка ${D(23)}`, await view(r1));
   t('…у нового шага есть задача с тем же сроком, лишних нет', v.length === 5 && v.every(x => x.task_id && x.tdue === x.due), v);
@@ -231,6 +234,24 @@ t('Сдвинула начало круга → задачи шагов на н�
   const was = await view(r1);
   await edit(s1, more);
   t('Законченный круг правка схемы не трогает', await view(r1) === was, await view(r1));
+}
+
+// ---------- перенесённый вручную шаг остаётся на месте (014) ----------
+{
+  const make = async () => { const sc = await scheme([['А', 0], ['Б', 5], ['В', 5], ['Г', 5]], null);
+    return [sc, (await one(`insert into p_runs(pet_id, scheme_id, name, start_on) values ($1, $2, 'x', $3) returning id`, [pet, sc, D(1)])).id]; };
+  const [sc, r] = await make(), due = async () => (await steps(r)).map(x => x.due + (x.tdue === x.due ? '' : ' задача ' + x.tdue)).join(' '), ids = (await steps(r)).map(x => x.task_id);
+  await q(`update tasks set due_date = $2 where id = $1`, [ids[2], D(40)]);
+  t('Перенесли шаг → следующий посчитан от него', await due() === [1, 6, 40, 45].map(D).join(' '), await due());
+  await q(`update tasks set done_on = $2 where id = $1`, [ids[0], D(3)]);
+  t('Отметили более ранний шаг → перенесённый на месте, обычный сдвинулся', await due() === [1, 8, 40, 45].map(D).join(' '), await due());
+  await q(`update tasks set done_on = null where id = $1`, [ids[0]]);
+  t('Сняли отметку → перенесённый на месте', await due() === [1, 6, 40, 45].map(D).join(' '), await due());
+  await q(`update p_schemes set steps = $2 where id = $1`, [sc, JSON.stringify([['А', 0], ['Б', 5], ['В', 7], ['Г', 5]].map(([t, gap]) => ({ t, gap })))]);
+  t('Поправили интервал самого шага → он снова по расчёту', await due() === [1, 6, 13, 18].map(D).join(' '), await due());
+  await q(`update tasks set due_date = $2 where id = $1`, [ids[2], D(40)]);
+  await q(`update p_runs set start_on = $2 where id = $1`, [r, D(2)]);
+  t('Сдвинули начало круга → все несделанные по расчёту', await due() === [2, 7, 14, 19].map(D).join(' '), await due());
 }
 
 console.log(`\nПроверок ${n}, ${bad ? 'ПЛОХО ' + bad : 'все прошли'}.`);

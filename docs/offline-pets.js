@@ -1,7 +1,7 @@
 // Работа без интернета: что особенного у Питомцев. Общий механизм — offline.js (общий файл, здесь не менять).
 // uid, say и reload добавляет app.js.
 //
-// Задачи по приёмам, корму, лекарствам и схемам создаёт база (триггеры supabase/001–006, 012, 013). Без связи то же самое считается здесь,
+// Задачи по приёмам, корму, лекарствам и схемам создаёт база (триггеры supabase/001–006, 012–014). Без связи то же самое считается здесь,
 // с теми же номерами задач (derive = p_derive из 006): отметка дозы, поставленная без связи, потом попадает в ту же задачу.
 // Меняешь триггер — поменяй и тут. Совпадают ли — проверяет tools/test_offline_sql.mjs (настоящий SQL против этого файла).
 const OFF_PETS = (() => {
@@ -152,15 +152,16 @@ const OFF_PETS = (() => {
     let base = r.start_on, all = true, last = null, moved = false;
     const st = stepsOf(t, r);
     st.forEach(s => {
-      let due = addDays(base, s.gap || 0), done = nul(s.done_on);
+      let due = addDays(base, s.gap || 0), done = nul(s.done_on), hand = !!s.hand; // hand — перенесён вручную (014)
       const x = find(t.tasks, s.task_id);
       if (x) {
         done = nul(x.done_on);
         if (done && x.due_date) due = x.due_date;
-        if (!done && x.due_date !== due) { if (s.due_on && x.due_date && x.due_date !== s.due_on) due = x.due_date; else setTask(x, { due_date: due }); }
+        if (!done && x.due_date === due) hand = false;
+        else if (!done) { if (x.due_date && (hand || (s.due_on && x.due_date !== s.due_on))) { due = x.due_date; hand = true; } else setTask(x, { due_date: due }); }
       }
-      if (s.due_on !== due || nul(s.done_on) !== done) moved = true;
-      s.due_on = due; s.done_on = done;
+      if (s.due_on !== due || nul(s.done_on) !== done || !!s.hand !== hand) moved = true;
+      s.due_on = due; s.done_on = done; s.hand = hand;
       if (done) last = done; else all = false;
       base = done || due;
     });
@@ -182,7 +183,7 @@ const OFF_PETS = (() => {
     const sc = find(t.p_schemes, r.scheme_id), days = sc && sc.remind_days != null ? sc.remind_days : 7;
     for (const [i, s] of ((sc && sc.steps) || []).entries()) {
       const id = derive(r.id, 100 + i), title = s.t ?? 'Шаг';
-      t.p_steps.push({ id, run_id: r.id, idx: i, title, gap: Math.max(+s.gap || 0, 0), due_on: null, done_on: null,
+      t.p_steps.push({ id, run_id: r.id, idx: i, title, gap: Math.max(+s.gap || 0, 0), due_on: null, done_on: null, hand: false,
         task_id: putTask(t, c, tid(t, id, 20, null), kind(t, r.pet_id), title, r.name, r.start_on, days) });
     }
     recalc(t, c, r);
@@ -194,13 +195,8 @@ const OFF_PETS = (() => {
     const ma = a.map(() => -1), mb = b.map(() => -1); // кто есть кто: по названию, затем по месту (переименовали)
     b.forEach((x, i) => { const j = a.findIndex((s, k) => ma[k] < 0 && s.title === x.t); if (j >= 0) { ma[j] = i; mb[i] = j; } });
     for (let i = 0; i < Math.min(a.length, b.length); i++) if (ma[i] < 0 && mb[i] < 0) { ma[i] = i; mb[i] = i; }
-    let base = r.start_on, lastDone = -1, pos = -1;
-    const hand = a.map((s, j) => { // срок стоит не там, где его поставил бы расчёт, — перенесли вручную
-      const h = !s.done_on && ma[j] >= 0 && b[ma[j]].gap === s.gap && nul(s.due_on) !== addDays(base, s.gap);
-      base = s.done_on || s.due_on;
-      if (s.done_on) lastDone = Math.max(lastDone, ma[j]);
-      return h;
-    });
+    let pos = -1;
+    const lastDone = Math.max(-1, ...a.map((s, j) => (s.done_on ? ma[j] : -1)));
     const list = [];
     a.forEach((s, j) => {
       const i = ma[j];
@@ -213,14 +209,14 @@ const OFF_PETS = (() => {
         if (x && x.title === s.title) setTask(x, { title: b[i].t });
         s.title = b[i].t;
       }
-      s.gap = b[i].gap;
+      if (s.gap !== b[i].gap) { s.gap = b[i].gap; s.hand = false; }
     });
     b.forEach((x, i) => {
       if (mb[i] >= 0 || i < lastDone) return; // новый шаг раньше сделанных — только в следующий круг
       let id = null;
       for (let n = 0; n < 10 && !id; n++) { const v = derive(r.id, 100 + i, null, n); if (!find(t.p_steps, v)) id = v; }
       id = id || crypto.randomUUID();
-      const s = { id, run_id: r.id, idx: 1000 + i, title: x.t, gap: x.gap, due_on: null, done_on: null,
+      const s = { id, run_id: r.id, idx: 1000 + i, title: x.t, gap: x.gap, due_on: null, done_on: null, hand: false,
         task_id: putTask(t, c, tid(t, id, 20, null), kind(t, r.pet_id), x.t, r.name, r.start_on, sc.remind_days ?? 7) };
       t.p_steps.push(s);
       list.push([i, s]);
@@ -232,7 +228,7 @@ const OFF_PETS = (() => {
       if (r.name === was.name) r.name = sc.name;
     }
     if (nul(sc.remind_days) !== nul(was.remind_days)) for (const x of open()) setTask(x, { remind_days: (sc.remind_days ?? 7) || null });
-    a.forEach((s, j) => { if (!s.done_on) s.due_on = hand[j] ? '1900-01-01' : null; }); // recalc оставит перенесённые на месте
+    for (const s of a) if (!s.done_on) s.due_on = null; // перенесённые (hand) recalc оставит на месте
     recalc(t, c, r);
     prep(t, c, r, false);
     const st = stepsOf(t, r), last = st[st.length - 1], x = find(t.tasks, r.prep_task);
@@ -309,7 +305,7 @@ const OFF_PETS = (() => {
       else if (table === 'p_periods') period(t, c, was, row);
       else if (table === 'p_meds') { if (has(op, 'name', 'unit', 'amount', 'times', 'every_days', 'start_on', 'end_on', 'stopped_on', 'pet_id')) med(t, c, was, row); } else if (table === 'p_runs') {
         if (!was) init(t, c, row);
-        else if (has(op, 'start_on')) { recalc(t, c, row); prep(t, c, row, true); }
+        else if (has(op, 'start_on')) { for (const s of stepsOf(t, row)) s.hand = false; recalc(t, c, row); prep(t, c, row, true); }
       } else if (table === 'p_schemes') {
         if (was && has(op, 'name', 'steps', 'remind_days', 'prep_days')) for (const r of t.p_runs.filter(r => r.scheme_id === row.id)) if (t.p_runs.includes(r)) syncRun(t, c, r, was, row);
       } else if (table === 'p_steps' && was && has(op, 'done_on', 'gap')) { const r = find(t.p_runs, row.run_id); if (r) recalc(t, now(c), r); }

@@ -16,6 +16,8 @@ const files = [...readJournal().filter(f => f !== med12), ...(process.env.BEZ12 
 const live13 = 'Питомцы\\supabase\\013_scheme_live.sql'; // правка схемы меняет идущий круг; BEZ13=1 — без него (должно быть красным)
 if (!process.env.BEZ13 && !files.includes(live13)) files.push(live13);
 if (process.env.BEZ13 && files.includes(live13)) files.splice(files.indexOf(live13), 1);
+const hand14 = 'Питомцы\\supabase\\014_step_hand.sql'; // перенос вручную помнится
+if (!files.includes(hand14)) files.push(hand14);
 const db = await buildSchema(files.flatMap(f => f === mine ? (process.env.BEZ6 ? [] : [mine, mine]) : process.env.BEZ6 && f.endsWith('007_health.sql') ? [] : [f])); // дважды: повторный запуск не ломает
 await db.exec(`insert into auth.users(id, email) values ('${U}', 'a@a'); select set_config('request.jwt.claims', '{"sub":"${U}"}', false); set role authenticated;`);
 const q = async (s, p) => (await db.query(s, p)).rows;
@@ -169,7 +171,7 @@ for (let k = 0; k < RUNS && diff < 3; k++) {
   const compare = async () => {
     const pairs = {
       tasks: ['id title notes due_date done_on pet kind remind_days repeat_every repeat_unit repeat_until remind_at section_id repeat_monthday'],
-      p_steps: ['id run_id idx title gap due_on done_on task_id'], p_runs: ['id scheme_id start_on prev_run prep_task prep_on'],
+      p_steps: ['id run_id idx title gap due_on done_on task_id hand'], p_runs: ['id scheme_id start_on prev_run prep_task prep_on'],
       p_visits: ['id next_on task_id prep_task prep_on'], p_periods: ['id check_on end_on task_id'], p_meds: ['id task_ids'], task_log: ['task_id day status done_on prev_due'],
     };
     for (const [tb, [cols]] of Object.entries(pairs)) {
