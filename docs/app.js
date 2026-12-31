@@ -199,9 +199,15 @@ function owners(){
   for(const x of S.pets)if(x.bday_task)m.set(x.bday_task,{type:"bday",x});
   return m;
 }
+// шаг схемы и следующий приём: записалась — их задача становится событием на этот день (015_booking.sql)
+const bookable=()=>new Set([...S.steps,...S.visits].map(x=>x.task_id).filter(Boolean));
+const booked=t=>!!t&&t.kind==="event";
+const WDN=["вс","пн","вт","ср","чт","пт","сб"];
+const bookWhen=t=>`${WDN[new Date(t.due_date+"T12:00").getDay()]} ${t.due_date.slice(8)}.${t.due_date.slice(5,7)}${t.start_time?", "+t.start_time.slice(0,5):""}`;
+const bookNotes=t=>{const m=/^Где: (.*)\n?/.exec(t.notes||"");return{where:m?m[1]:"",what:m?t.notes.slice(m[0].length):t.notes||""}};
 function petTasks(all){
-  const p=P();if(!p)return[];const off=paused();
-  return S.tasks.filter(t=>(t.pet===p.kind||t.pet==="both")&&t.kind!=="event"&&t.kind!=="occasion"&&!off.has(t.section_id)&&(all||(!t.done_on&&t.due_date)));
+  const p=P();if(!p)return[];const off=paused(),bk=bookable();
+  return S.tasks.filter(t=>(t.pet===p.kind||t.pet==="both")&&(t.kind!=="event"||bk.has(t.id))&&t.kind!=="occasion"&&!off.has(t.section_id)&&(all||(!t.done_on&&t.due_date)));
 }
 const isDaily=t=>t.repeat_unit==="day"&&(t.repeat_every||1)===1;
 function repeatLabel(t){
@@ -219,6 +225,7 @@ const lateCount=()=>petTasks().filter(t=>t.due_date<today()).length;
 // Утром в «Задачах» ответили «не сделано» — срок прежний, а задача стоит на moved_to (Задачи, 046_srok_na_meste.sql)
 const standDay=t=>{const l=logsOf(t.id),d=Math.max(0,...l.filter(x=>x.status==="done").map(x=>x.id));return l.filter(x=>x.status==="moved"&&x.moved_to&&x.day===t.due_date&&x.id>d).map(x=>x.moved_to).sort().pop()||t.due_date};
 async function complete(t,day){
+  const f=day?null:bookFor(t);if(f)return bookModal(f);   // «Записаться…» — сразу спросить, на какое число
   // просроченная доза лекарства, как и привычка, записывается своим днём, а не сегодняшним
   const own=t.kind==="habit"||owners().get(t.id)?.type==="med";
   await save(wr(sb.rpc("complete_task",{p_task:t.id,p_done_on:day||(t.due_date<today()&&own?standDay(t):today())})),"Отмечено ✓");
@@ -277,7 +284,7 @@ async function syncName(kind,name){
 function taskRow(t,own,opts={}){
   const o=own.get(t.id);
   const icon=o?{med:"💊",step:"💉",visit:"🏥",prep:"📞",preprun:"📞",period:"🥣",bday:"🎂"}[o.type]:isDaily(t)?"🧽":"🔔";
-  const meta=[repeatLabel(t),t.remind_at?"🔔 "+t.remind_at.slice(0,5):""].filter(Boolean).join(" · ");
+  const meta=(booked(t)?["📅 "+bookWhen(t),bookNotes(t).where]:[repeatLabel(t),t.remind_at?"🔔 "+t.remind_at.slice(0,5):""]).filter(Boolean).join(" · ");
   const done=opts.done;
   return `<div class="row${done?" done":""}"><button class="ck${done?" on":""}" data-${done?"undo":"done"}="${t.id}" aria-label="${done?"Снять отметку":"Сделано"}">✓</button>
     <span class="tx click" data-task="${t.id}" style="cursor:pointer"><span class="nm">${esc(t.title)}</span>${meta?`<span class="meta">${esc(meta)}</span>`:""}</span>
@@ -356,11 +363,12 @@ function ownedModal(t,o){
   const where={med:"Здоровье → Процедуры и лекарства",step:proc,preprun:proc,visit:"Здоровье → Ветклиника",prep:"Здоровье → Ветклиника",period:"Что используем"}[o.type];
   const ll=lastLog(t.id);
   openModal(`<h2>${esc(t.title)}</h2>
-    <dl class="kv"><dt>Срок</dt><dd>${t.due_date?fmt(t.due_date):"—"}${t.done_on?" · сделано "+fmt(t.done_on):""}</dd>${t.repeat_unit?`<dt>Повтор</dt><dd>${esc(repeatLabel(t))}${t.repeat_until?" по "+fmt(t.repeat_until):""}</dd>`:""}</dl>
+    <dl class="kv"><dt>${booked(t)?"Запись":"Срок"}</dt><dd>${booked(t)?bookWhen(t):t.due_date?fmt(t.due_date):"—"}${t.done_on?" · сделано "+fmt(t.done_on):""}</dd>${t.repeat_unit?`<dt>Повтор</dt><dd>${esc(repeatLabel(t))}${t.repeat_until?" по "+fmt(t.repeat_until):""}</dd>`:""}</dl>
     <div class="hint">Из раздела «${where}»</div>
     <div class="fld"><label for="od">Сделано в день</label><input id="od" type="date" value="${today()}"></div>
-    <div class="mact">${ll&&ll.status==="done"?`<button class="btn left" id="oundo">Снять последнюю отметку</button>`:o.type==="step"&&!t.done_on?`<button class="btn left" id="omove">Перенести на…</button>`:""}<button class="btn" data-close>Закрыть</button>${t.done_on?"":`<button class="btn pri" id="odone">✓ Сделано</button>`}</div>`,m=>{
-    const d=m.querySelector("#odone");if(d)d.onclick=()=>{const day=m.querySelector("#od").value||today();closeModal();complete(t,day)};
+    <div class="mact">${ll&&ll.status==="done"?`<button class="btn left" id="oundo">Снять последнюю отметку</button>`:booked(t)&&!t.done_on?`<button class="btn left" id="obook">📅 Запись</button>`:o.type==="step"&&!t.done_on?`<button class="btn left" id="omove">Перенести на…</button>`:""}<button class="btn" data-close>Закрыть</button>${t.done_on?"":`<button class="btn pri" id="odone">✓ Сделано</button>`}</div>`,m=>{
+    const d=m.querySelector("#odone");if(d)d.onclick=()=>{const day=m.querySelector("#od").value||today(),f=bookFor(t);closeModal();f?bookModal(f):complete(t,day)};
+    const bk=m.querySelector("#obook");if(bk)bk.onclick=()=>{closeModal();bookModal(o)};
     const u=m.querySelector("#oundo");if(u)u.onclick=()=>{closeModal();undo(t)};
     const mv=m.querySelector("#omove");if(mv)mv.onclick=()=>{closeModal();dateAsk("Перенести: "+esc(t.title),t.due_date||today(),day=>save(upd("tasks",t.id,{due_date:day}),"Перенесено — следующие шаги от новой даты"),"Новая дата")};
   });
@@ -369,6 +377,7 @@ function ownedModal(t,o){
 /* ===== Здоровье ===== */
 let hTab=ls.get("htab","vet");
 // схемы прививок живут на «Прививках», остальные — на «Процедурах и лекарствах»
+const isPre=s=>s.pre!=null;   // шаг «Записаться» — за pre дней до следующего
 const isVax=sc=>!!sc&&/вакцин|привив/i.test(sc.name+" "+(sc.steps||[]).map(x=>x.t).join(" "));
 // вкладка скрыта, пока не включена в ⚙; идёт курс лекарства — видна сама, чтобы он не потерялся
 const procShown=()=>!!P().show_proc||mine(S.meds).some(x=>(x.stopped_on||x.end_on)>=today());
@@ -399,9 +408,70 @@ function stepHTML(s,sc){
   const due=s.done_on?null:(t&&t.due_date)||s.due_on;
   const n=due?daysBetween(today(),due):null;
   const cls=s.done_on?"done":n!==null&&n<0?"late":n!==null&&n<=(sc?.remind_days??7)?"soon":"";
-  return `<div class="step ${cls}"><button class="dot" data-step="${s.id}" aria-label="${s.done_on?"Сделано":"Отметить"}">${s.done_on?"✓":s.idx+1}</button>
-    <span class="tx" data-step="${s.id}"><span class="nm">${esc(s.title)}</span><span class="meta">${s.done_on?"сделано "+fmt(s.done_on):(s.gap&&s.idx?`через ${plural(s.gap,"день","дня","дней")} после предыдущего · `:"")+(due?"до "+fmt(due):"")}${!s.task_id&&!s.done_on?" · задачи нет":""}</span></span>
+  const nx=isPre(s)&&nextStep(s);
+  return `<div class="step ${cls}"><button class="dot" data-step="${s.id}" aria-label="${s.done_on?"Сделано":"Отметить"}">${s.done_on?"✓":isPre(s)?"📞":s.idx+1}</button>
+    <span class="tx" data-step="${s.id}"><span class="nm">${esc(s.title)}</span><span class="meta">${s.done_on?"сделано "+fmt(s.done_on):nx?`за ${plural(s.pre,"день","дня","дней")} до: ${esc(nx.title)}${due?" · до "+fmt(due):""}`:(s.gap&&s.idx?`через ${plural(s.gap,"день","дня","дней")} после предыдущего · `:"")+(booked(t)?"по расчёту "+fmt(stepCalc(s)):due?"до "+fmt(due):"")}${!s.task_id&&!s.done_on?" · задачи нет":""}</span>${s.done_on||!forBook(s,t)?"":bookBtn(t)}</span>
     ${s.done_on?"":dueBadge(due,sc?.remind_days??7)}</div>`;
+}
+// куда записываются: прививка, анализы, осмотр — или перед шагом стоит «Записаться»; капли и таблетки — нет
+const forBook=(s,t)=>!isPre(s)&&(booked(t)||/привив|вакцин|анализ|кровь|крови|моч[аи]|узи|осмотр|при[её]м/i.test(s.title)&&!/узнать|результат/i.test(s.title)||stepsOf({id:s.run_id}).some(x=>x.idx===s.idx-1&&isPre(x)));
+const nextStep=s=>stepsOf({id:s.run_id}).find(x=>x.idx>s.idx&&!isPre(x));
+// день шага по расчёту — как p_run_recalc: от предыдущего обычного шага
+function stepCalc(s){
+  const p=stepsOf({id:s.run_id}).filter(x=>x.idx<s.idx&&!isPre(x)).pop(),r=S.runs.find(x=>x.id===s.run_id);
+  return addDays(p?p.done_on||p.due_on:r.start_on,s.gap||0);
+}
+
+/* --- запись на день: прививка, анализы, следующий приём --- */
+const bookBtn=t=>t?`<button class="bk${booked(t)?" on":""}" data-book="${t.id}">📅 ${booked(t)?bookWhen(t):"Записалась"}</button>`:"";
+// для задачи «Записаться…» — на что записываемся: следующий шаг круга или приём
+function bookFor(t){
+  const o=owners().get(t.id);let r=null;
+  if(o&&o.type==="step"&&isPre(o.x)){const x=nextStep(o.x);r=x&&!x.done_on&&{type:"step",x}}
+  else if(o&&o.type==="prep")r={type:"visit",x:o.x};
+  const k=r&&S.tasks.find(z=>z.id===r.x.task_id);
+  return k&&!k.done_on?r:null;
+}
+// задача «Записаться…» перед этим шагом или приёмом
+function bookCall(o){
+  if(o.type==="visit")return S.tasks.find(t=>t.id===o.x.prep_task)||null;
+  const s=stepsOf({id:o.x.run_id}).filter(x=>x.idx<o.x.idx).pop();
+  return s&&isPre(s)&&S.tasks.find(t=>t.id===s.task_id)||null;
+}
+function bookModal(o){
+  const t=S.tasks.find(x=>x.id===o.x.task_id);if(!t)return;
+  const on=booked(t),n=on?bookNotes(t):{where:X().clinicOnly(P().clinic||mine(S.visits).sort((a,b)=>b.day.localeCompare(a.day))[0]?.clinic||""),what:""};
+  const name=o.type==="step"?o.x.title:o.x.next_why||o.x.reason||"приём",min=on&&t.due_date<today()?t.due_date:today();
+  openModal(`<h2>Запись: ${esc(name)}</h2>
+    <div class="grid2"><div class="fld"><label for="bd">Дата</label><input id="bd" type="date" min="${min}" value="${on?t.due_date:""}"></div>
+      <div class="fld"><label for="bt">Время</label><input id="bt" type="time" value="${on?(t.start_time||"").slice(0,5):""}"></div></div>
+    <div class="fld"><label for="bc">Клиника</label><input id="bc" value="${esc(n.where)}"></div>
+    <div class="fld"><label for="bn">Что взять, что спросить</label><textarea id="bn">${esc(n.what)}</textarea></div>
+    <div class="mact">${on?`<button class="btn danger left" id="bdel" aria-label="Отменить запись" title="Отменить запись">🗑 Запись</button>`:""}<button class="btn" data-close>Закрыть</button><button class="btn pri" id="bsave">Сохранить</button></div>`,m=>{
+    const v=id=>m.querySelector(id).value.trim();
+    m.querySelector("#bsave").onclick=()=>{
+      const d=v("#bd"),at=v("#bt");
+      if(!d){toast("Укажи дату записи");m.querySelector("#bd").focus();return}
+      if(d<min)return toast("Эта дата уже прошла");
+      closeModal();save(book(o,t,d,at,v("#bc"),v("#bn")),"Записана — событие в «Задачах»");
+    };
+    if(on)armDelete(m.querySelector("#bdel"),"Отменить запись?",()=>{closeModal();save(unbook(o,t),"Запись отменена")});
+  });
+}
+// пуш в день записи: за два часа, без времени — в 9:00
+const bookBell=at=>{if(!at)return"09:00";const [h,m]=at.split(":").map(Number);return h>=9?`${String(h-2).padStart(2,"0")}:${String(m).padStart(2,"0")}`:"07:00"};
+async function book(o,t,day,at,where,what){
+  const call=bookCall(o);
+  if(call&&!call.done_on)await wr(sb.rpc("complete_task",{p_task:call.id,p_done_on:today()}));
+  if(o.type==="visit"&&o.x.next_on!==day)await upd("p_visits",o.x.id,{next_on:day,...(call?{}:{prep_days:0})});   // уже записана — «Записаться» не создавать
+  await upd("tasks",t.id,{kind:"event",title:o.type==="step"?`${o.x.title}: ${P().name}`:t.title,due_date:day,start_time:at||null,
+    remind_at:bookBell(at),reminded_on:null,notes:[where&&"Где: "+where,what].filter(Boolean).join("\n")||null});
+}
+async function unbook(o,t){
+  const step=o.type==="step",call=bookCall(o),l=call&&call.done_on&&lastLog(call.id);
+  await upd("tasks",t.id,{kind:"task",start_time:null,remind_at:null,reminded_on:null,due_date:step?stepCalc(o.x):t.due_date,
+    ...(step?{title:o.x.title,notes:S.runs.find(r=>r.id===o.x.run_id)?.name||null}:{notes:o.x.clinic||null})});
+  if(l&&l.status==="done")await wr(sb.rpc("undo_last",{p_task:call.id}));   // снова напомнить записаться
 }
 function schemesHTML(which){
   const scs=mine(S.schemes).filter(which).sort((a,b)=>(a.ord||0)-(b.ord||0)||a.created_at.localeCompare(b.created_at));
@@ -409,7 +479,7 @@ function schemesHTML(which){
   h+=`<div class="cards">`;
   for(const sc of scs){
     const rs=runsOf(sc),cur=rs.find(r=>!runDone(r))||null,past=rs.filter(r=>r!==cur);
-    h+=`<div class="card"><div class="ch"><span class="tx"><h3>${esc(sc.name)}</h3><span class="meta">${(sc.steps||[]).length} шаг. ${sc.repeat_months?"· круг каждые "+sc.repeat_months+" мес.":""} · напомнить за ${sc.remind_days} дн.${sc.prep_days?" · записаться за "+sc.prep_days+" дн.":""}</span></span>
+    h+=`<div class="card"><div class="ch"><span class="tx"><h3>${esc(sc.name)}</h3><span class="meta">${(sc.steps||[]).length} шаг. ${sc.repeat_months?"· круг каждые "+sc.repeat_months+" мес.":""} · напомнить за ${sc.remind_days} дн.</span></span>
       <button class="icon" data-scheme="${sc.id}" aria-label="Изменить схему">✎</button></div>
       ${cur?`<div class="steps">${stepsOf(cur).map(s=>stepHTML(s,sc)).join("")}</div>
         <div class="btns"><button class="btn sm ghost" data-runmove="${cur.id}">Сдвинуть начало (${fmtShort(cur.start_on)})</button><button class="btn sm ghost danger" data-rundel="${cur.id}">Убрать этот круг</button></div>`
@@ -421,30 +491,37 @@ function schemesHTML(which){
   return h;
 }
 function schemeModal(sc,vax){
-  const e=sc?{...sc,steps:(sc.steps||[]).map(s=>({...s}))}:vax?{name:"Вакцинация",steps:[{t:"От блох",gap:0},{t:"От глистов",gap:""},{t:"Прививка",gap:""}],repeat_months:12,remind_days:7,prep_days:30}:{name:"",steps:[{t:"",gap:0}],repeat_months:"",remind_days:7,prep_days:0};
+  const e=sc?{...sc,steps:(sc.steps||[]).map(s=>({...s}))}:vax?{name:"Вакцинация",steps:[{t:"От блох",gap:0},{t:"От глистов",gap:""},{t:"Записаться на прививку",gap:0,pre:7},{t:"Прививка",gap:""}],repeat_months:12,remind_days:7}:{name:"",steps:[{t:"",gap:0}],repeat_months:"",remind_days:7};
   openModal(`<h2>${sc?"Схема":"Новая схема"}</h2>
     <div class="fld"><label for="sn">Название</label><input id="sn" value="${esc(e.name)}"></div>
     <div class="fld"><span class="lb">Шаги</span><div id="srows" style="display:flex;flex-direction:column;gap:6px"></div>
-      <button class="add" id="sadd">＋ Шаг</button></div>
-    <div class="grid3"><div class="fld"><label for="sm">Новый круг через, мес.</label><input id="sm" type="number" min="0" max="60" placeholder="не повторять" value="${e.repeat_months||""}"></div>
-      <div class="fld"><label for="sr">Напомнить за, дней</label><input id="sr" type="number" min="0" max="60" value="${e.remind_days??7}"></div>
-      <div class="fld"><label for="sp">Записаться за, дней</label><input id="sp" type="number" min="0" max="180" placeholder="—" value="${e.prep_days||""}"></div></div>
+      <div class="two2"><button class="add" id="sadd">＋ Шаг</button><button class="add" id="scall">📞 Записаться</button></div></div>
+    <div class="grid2"><div class="fld"><label for="sm">Новый круг через, мес.</label><input id="sm" type="number" min="0" max="60" placeholder="не повторять" value="${e.repeat_months||""}"></div>
+      <div class="fld"><label for="sr">Напомнить за, дней</label><input id="sr" type="number" min="0" max="60" value="${e.remind_days??7}"></div></div>
     <div class="mact">${sc?`<button class="btn danger left" id="sdel">Удалить</button>`:""}<button class="btn" data-close>Отмена</button><button class="btn pri" id="ssave">Сохранить</button></div>`,m=>{
     m.classList.add("fixed");
     const rows=m.querySelector("#srows");
-    const draw=()=>{rows.innerHTML=e.steps.map((s,i)=>`<div class="srow"><span class="n">${i+1}</span><input data-i="${i}" data-f="t" value="${esc(s.t)}" placeholder="Что сделать">
-      ${i?`<input data-i="${i}" data-f="gap" type="number" min="0" placeholder="дней" value="${s.gap??""}">`:`<span class="meta">первый</span>`}<button class="icon" data-x="${i}" aria-label="Убрать шаг">✕</button></div>`).join("");
+    const first=()=>e.steps.findIndex(s=>!isPre(s));
+    const draw=()=>{rows.innerHTML=e.steps.map((s,i)=>isPre(s)?`<div class="srow pre-row"><span class="n">📞</span><input data-i="${i}" data-f="t" value="${esc(s.t)}" placeholder="Записаться на…">
+      <input data-i="${i}" data-f="pre" type="number" min="0" max="180" aria-label="За сколько дней до следующего шага" value="${s.pre}"><button class="icon" data-x="${i}" aria-label="Убрать шаг">✕</button><span class="u">за столько дней до следующего шага</span></div>`:`<div class="srow"><span class="n">${i+1}</span><input data-i="${i}" data-f="t" value="${esc(s.t)}" placeholder="Что сделать">
+      ${i!==first()?`<input data-i="${i}" data-f="gap" type="number" min="0" placeholder="дней" value="${s.gap??""}">`:`<span class="meta">первый</span>`}<button class="icon" data-x="${i}" aria-label="Убрать шаг">✕</button></div>`).join("");
       rows.querySelectorAll("input").forEach(inp=>inp.oninput=()=>{e.steps[+inp.dataset.i][inp.dataset.f]=inp.value});
       rows.querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{e.steps.splice(+b.dataset.x,1);draw()});};
     draw();
+    // «Записаться» встаёт перед последним шагом: обычно записываются на него
+    m.querySelector("#scall").onclick=()=>{
+      const at=Math.max(0,e.steps.length-1),t=(e.steps[at]?.t||"").trim();
+      e.steps.splice(at,0,{t:t?"Записаться: "+t.toLowerCase():"Записаться",gap:0,pre:7});draw();rows.querySelector(`[data-i="${at}"]`).focus()};
     m.querySelector("#sadd").onclick=()=>{e.steps.push({t:"",gap:""});draw();rows.querySelector(".srow:last-child input").focus()};
     if(sc)armDelete(m.querySelector("#sdel"),"Удалить схему и её круги?",()=>{closeModal();save(Promise.all(S.runs.filter(r=>r.scheme_id===sc.id).map(r=>rm("p_runs",r.id))).then(()=>rm("p_schemes",sc.id)),"Схема удалена")});
     m.querySelector("#ssave").onclick=()=>{
       const name=m.querySelector("#sn").value.trim();if(!name)return m.querySelector("#sn").focus();
-      const steps=e.steps.filter(s=>String(s.t).trim()).map((s,i)=>({t:String(s.t).trim(),gap:i?Math.round(num(s.gap)??-1):0}));
+      const steps=e.steps.filter(s=>String(s.t).trim()).map(s=>isPre(s)?{t:String(s.t).trim(),gap:0,pre:prepDays(s.pre)}:{t:String(s.t).trim(),gap:Math.round(num(s.gap)??-1)});
+      const one=steps.find(s=>!isPre(s));if(one)one.gap=0;   // первый обычный шаг — день начала
       if(!steps.length)return toast("Нужен хотя бы один шаг");
+      if(isPre(steps[steps.length-1]))return toast("После «"+steps[steps.length-1].t+"» нужен шаг, на который записываешься",5000);
       if(steps.some(s=>s.gap<0))return toast("Укажи у каждого шага, через сколько дней");
-      const row={name,steps,repeat_months:Math.round(num(m.querySelector("#sm").value)||0)||null,remind_days:Math.max(0,Math.round(num(m.querySelector("#sr").value)??7)),prep_days:prepDays(m.querySelector("#sp").value)};
+      const row={name,steps,repeat_months:Math.round(num(m.querySelector("#sm").value)||0)||null,remind_days:Math.max(0,Math.round(num(m.querySelector("#sr").value)??7)),prep_days:0};
       closeModal();
       save(sc?upd("p_schemes",sc.id,row):ins("p_schemes",{...row,pet_id:P().id}),"Схема сохранена");
     };
@@ -470,13 +547,14 @@ function stepClick(id){
     return;
   }
   if(!t)return dateAsk("✓ "+esc(s.title),today(),day=>save(upd("p_steps",s.id,{done_on:day}),"Отмечено ✓"),"Когда сделано");
+  const f=isPre(s)&&bookFor(t);if(f)return bookModal(f);
   // несделанный шаг: отметить или перенести (её просьба 18.12.2026: анализ перенесли с 7-го на 14-е, а найти, где менять дату, было негде)
   openModal(`<h2>${esc(s.title)}</h2>
-    <dl class="kv"><dt>Срок</dt><dd>${s.due_on?fmt(s.due_on):"—"}</dd></dl>
+    <dl class="kv"><dt>${booked(t)?"Запись":"Срок"}</dt><dd>${booked(t)?bookWhen(t):s.due_on?fmt(s.due_on):"—"}</dd></dl>
     <div class="fld"><label for="sd">Сделано в день</label><input id="sd" type="date" value="${today()}"></div>
-    <div class="mact"><button class="btn left" id="smove">Перенести на…</button><button class="btn" data-close>Закрыть</button><button class="btn pri" id="sok">✓ Сделано</button></div>`,m=>{
+    <div class="mact"><button class="btn left" id="smove">${booked(t)?"📅 Запись":"Перенести на…"}</button><button class="btn" data-close>Закрыть</button><button class="btn pri" id="sok">✓ Сделано</button></div>`,m=>{
     m.querySelector("#sok").onclick=()=>{const day=m.querySelector("#sd").value||today();closeModal();complete(t,day)};
-    m.querySelector("#smove").onclick=()=>{closeModal();dateAsk("Перенести: "+esc(s.title),s.due_on||today(),day=>save(upd("tasks",t.id,{due_date:day}),"Перенесено — следующие шаги от новой даты"),"Новая дата")};
+    m.querySelector("#smove").onclick=()=>{closeModal();if(booked(t))return bookModal({type:"step",x:s});dateAsk("Перенести: "+esc(s.title),s.due_on||today(),day=>save(upd("tasks",t.id,{due_date:day}),"Перенесено — следующие шаги от новой даты"),"Новая дата")};
   });
 }
 
@@ -579,7 +657,7 @@ function vaxStepFor(day){
   for(const sc of mine(S.schemes).filter(isVax)){
     const cur=runsOf(sc).find(r=>!runDone(r));
     if(!cur||day<cur.start_on)continue;
-    const s=stepsOf(cur).find(s=>!s.done_on&&/привив|вакцин/i.test(s.title));
+    const s=stepsOf(cur).find(s=>!s.done_on&&!isPre(s)&&/привив|вакцин/i.test(s.title));
     if(s)return s;
   }
   return null;
@@ -775,7 +853,7 @@ function renderFood(){U().render(main)}
 let docs=null,labs=null,health=null;
 const D=()=>docs||(docs=makeDocs({esc,fmt,today,plural,mine,P,openModal,closeModal,armDelete,toast,save,ins,upd,rm,noNet,sb,S:()=>S,uid:()=>user.id}));
 const LB=()=>labs||(labs=makeLabs({esc,fmt,today,mine,P,openModal,closeModal,armDelete,toast,save,ins,upd,rm,S:()=>S,D}));
-const H=()=>health||(health=makeHealth({esc,fmt,today,addMonths,daysBetween,plural,dueBadge,mine,S:()=>S,D,ready}));
+const H=()=>health||(health=makeHealth({esc,fmt,today,addMonths,daysBetween,plural,dueBadge,mine,S:()=>S,D,ready,book:x=>{const t=x.next_on&&S.tasks.find(k=>k.id===x.task_id);return t&&!t.done_on&&(booked(t)||t.due_date>=today())?bookBtn(t):""}}));
 
 const X=()=>sheets||(sheets=makeSheets({esc,fmt,today,addDays,daysBetween,plural,n2,age,mine,P,KINDS,ls,toast,save,upd,render,wOf,S:()=>S,LB,H,photo:()=>{U().loadPics();return U().picOf(P())},setPhoto}));
 let sheets=null;
@@ -878,7 +956,8 @@ const HELP=[
   ["Профиль","Имя, вид, порода, день рождения, фото, болезни, клиника и заметки (что любит и не любит, важное про здоровье). Хронические болезни — через запятую, пояснение — в скобках в конце; телефоны клиники — каждый с новой строки, рядом можно подписать, чей это номер. День рождения попадает в «Задачи» ежегодным событием; имя — то же, что у значка питомца в «Задачах»."],
   ["Сегодня","Красная плашка — то, что пора было сделать, а не сделано. Ниже — дела на сегодня по часам (без времени — в конце; отмеченное уходит вниз, когда откроешь вкладку снова), «Скоро» на 30 дней вперёд (жёлтым — когда уже пора готовиться) и регулярный уход. Щелчок по названию — изменить."],
   ["Снять отметку","Отметила по ошибке: сегодняшнее — нажми ✓ ещё раз у зачёркнутой строки; задачу из лекарства, приёма или схемы — щёлкни по названию → «Снять последнюю отметку»; сделанный шаг схемы — щёлкни по нему → «Снять отметку»."],
-  ["Задача «Записаться»","За 30 дней до следующего приёма или до прививки в «Задачах» появляется «Записаться: …» и висит, пока не отметишь. На сам день — своя задача. Сколько дней — поле «Записаться за, дней» у приёма и у схемы; пусто — не нужна. Если до срока уже меньше, задача не создаётся."],
+  ["Напомнить записаться","У приёма — поле «Записаться за, дней»: в «Задачах» появится «Записаться: …»; пусто — не нужно, а если до срока уже меньше, задача не создаётся. В схеме — шаг «📞 Записаться» (✎ у схемы): за сколько дней до следующего шага напомнить. Срок самой прививки он не сдвигает. Поставишь ему ✓ здесь — сразу спросит, на какое число записалась; в «Задачах» — просто отметится."],
+  ["Записалась","«📅 Записалась» — у шага схемы и у следующего приёма в «Ветклинике»: дата, время, клиника, что взять. Запись видна прямо там, а в «Задачах» прививка или анализ становятся событием на этот день. Следующие шаги схемы считаются от дня записи. На телефон придёт напоминание за два часа (без времени — в 9:00). Изменить или отменить — нажми на запись. Отменила — шаг вернётся на день по расчёту, «Записаться» напомнит снова."],
   ["Ветклиника","Дневник приёмов по годам: зачем пришли, что сделали по факту, что назначили. «Что это было» — вид записи; лечащий врач в «Срочно» берётся только из вида «Приём». «Зачем пришли» пусто — причиной станет выбранный вид. Щелчок по строке — открыть. Поиск находит слово в любом поле приёма: диагноз, лекарство, врач, клиника, дата. «Следующий приём» сразу становится задачей; «через полгода» и другие кнопки считают от даты приёма. В скобках после лекарства — от чего его обычно применяют, это не диагноз."],
   ["Документы","Под приёмом — «📄 Документ» (или сколько их): откроется на весь экран, ‹ › — листать, нажатие на лист — крупнее, ✎ — название или удалить, ＋ — добавить ещё. «＋ документ» — под приёмом, где документа нет: фото или PDF до 10 МБ, фото само уменьшится. Один лист бывает у нескольких приёмов: «Убрать отсюда» убирает его только у этого. Удалила приём — его документы остаются, кнопка «Документы без приёма» под списком. Документы закрыты: открываются только под твоим входом."],
   ["Прививки","Все прививки по датам: комплексная и от бешенства за один день — одна строка. «Прошло с прошлой» — сколько времени между датами; больше 12 месяцев — строка жёлтая. Сверху — сколько прошло с последней. «＋ Прививка» подставляет вакцины с прошлого раза: сделали другую — впиши её, сделали одну — вторую сотри. Это те же приёмы ветклиники: прививка записана в приёме, поэтому ничего не задваивается. Ниже — схема подготовки: цепочка шагов, например: от блох → через 5 дней от глистов → через 10 дней прививка (интервалы — как скажет врач). «Начать» — каждому шагу появляется задача. Отметила шаг позже или раньше (по кружку или названию) — сроки следующих сдвигаются сами. Шаг перенесли (например, клиника перенесла анализ) — щёлкни по шагу → «Перенести на…»: задача в «Задачах» переедет и останется на этой дате, следующие шаги посчитаются от неё. Сдвинула начало — заново посчитаются все несделанные, и перенесённые тоже. После последнего шага новый круг ставится сам через заданное число месяцев. Изменила схему — идущий круг сразу меняется вместе с ней: новый шаг появляется и в «Задачах», убранный несделанный уходит. Сделанные шаги и сроки, перенесённые вручную, остаются; новый шаг раньше уже сделанных появится в следующем круге. Записала прививку в приёме — шаг «Прививка» идущего круга отмечается сам, тем же днём."],
@@ -1063,6 +1142,7 @@ document.addEventListener("click",e=>{
   if(d.done){const t=byId(S.tasks,d.done);if(t)complete(t);return}
   if(d.undo){const t=byId(S.tasks,d.undo);if(t)undo(t);return}
   if(d.task){const t=byId(S.tasks,d.task);if(t)taskModal(t);return}
+  if(d.book){const t=byId(S.tasks,d.book),o=t&&owners().get(t.id);if(o)bookModal(o);return}
   if(d.step)return stepClick(d.step);
   if(d.scheme)return schemeModal(byId(S.schemes,d.scheme));
   if(d.runnew){const sc=byId(S.schemes,d.runnew);return dateAsk("Начать: "+esc(sc.name),today(),day=>save(ins("p_runs",{pet_id:P().id,scheme_id:sc.id,name:sc.name,start_on:day}),"Круг начат — шаги в «Задачах»"),"Дата первого шага")}

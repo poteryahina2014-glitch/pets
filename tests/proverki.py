@@ -1270,6 +1270,56 @@ def c21(a):
     a.eq(lambda: base(a, "DB.p_weights.some(w=>+w.kg===4.7)"), True, "Без motion.js вес не записался")
 
 
+def c22(a):
+    p = a.p
+    PRIV = "DB.tasks.filter(t=>t.title.startsWith('Прививка')).map(t=>[t.title,t.kind,t.due_date,(t.start_time||'').slice(0,5),(t.remind_at||'').slice(0,5),t.notes])[0]"
+    step = lambda name: p.locator(".step", has=p.locator(".nm", has_text=re.compile("^" + name + "$")))
+    a.step("шаг «Записаться» добавляется в схему и в идущий круг")
+    health(a, "vax")
+    a.click("[data-scheme]")
+    a.click("#scall")
+    a.eq(a.js("()=>[...document.querySelectorAll('.srow [data-f=t]')].map(e=>e.value)"), ["От блох", "От глистов", "Записаться: прививка", "Прививка"], "Место шага")
+    p.locator(".srow.pre-row [data-f=pre]").fill("5")
+    a.click("#ssave")
+    expect(step("Записаться: прививка"), "Шаг не появился").to_contain_text("за 5 дней до: Прививка")
+    due = scr(a, "S.steps.find(s=>s.title==='Прививка').due_on")
+    expect(step("От глистов").locator(".bk"), "Записаться на таблетку").to_have_count(0)
+    a.step("✓ у «Записаться» спрашивает дату; пустая не сохраняется")
+    a.click(step("Записаться: прививка").locator(".dot"))
+    expect(p.locator(".modal h2"), "Окно записи").to_have_text("Запись: Прививка")
+    a.click("#bsave")
+    expect(p.locator(".toast"), "Без даты").to_have_text("Укажи дату записи")
+    for k, v in (("bd", day(12)), ("bt", "10:30"), ("bc", "Айболит"), ("bn", "Паспорт")):
+        p.locator("#" + k).fill(v)
+    a.click("#bsave")
+    expect(step("Прививка").locator(".bk.on"), "Запись видна в шаге").to_contain_text(day(12)[8:] + "." + day(12)[5:7] + ", 10:30")
+    expect(step("Записаться: прививка"), "Записаться отмечено").to_contain_text("сделано")
+    a.eq(lambda: base(a, PRIV), ["Прививка: Тимофей", "event", day(12), "10:30", "08:30", "Где: Айболит\nПаспорт"], "Событие в «Задачах»")
+    a.step("запись видна на «Сегодня»")
+    tab(a, "today")
+    expect(p.locator("#main .row", has_text="Прививка: Тимофей"), "На «Сегодня»").to_contain_text("10:30 · Айболит")
+    a.step("отменила — всё как было")
+    health(a, "vax")
+    a.click(step("Прививка").locator(".bk"))
+    a.eq(p.locator("#bn").input_value(), "Паспорт", "Заметка на месте")
+    a.click("#bdel")
+    a.click("#bdel")
+    expect(step("Прививка").locator(".bk"), "Кнопка снова пустая").to_have_text("📅 Записалась")
+    a.eq(lambda: base(a, PRIV), ["Прививка", "task", due, "", "", "Вакцинация"], "Снова задача")
+    a.eq(lambda: base(a, "DB.tasks.find(t=>t.title==='Записаться: прививка').done_on"), None, "Записаться — снова напомнит")
+    a.step("следующий приём в «Ветклинике», без связи")
+    net(a, True)
+    health(a, "vet")
+    a.click(p.locator(".vrow .bk").first)
+    p.locator("#bd").fill(day(25))
+    a.click("#bsave")
+    expect(p.locator(".vrow .bk.on"), "Запись на приём").to_have_count(1)
+    net(a, False)
+    sent(a)
+    a.eq(base(a, "[DB.tasks.find(t=>t.title==='Ветклиника: повторный анализ').kind,DB.p_visits.find(v=>v.next_why==='повторный анализ').next_on]"), ["event", day(25)], "Дошло до базы")
+    a.eq(a.js("()=>document.documentElement.scrollWidth<=innerWidth"), True, "Экран едет вбок")
+
+
 CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.html?test"), ("Со связью: отметки, вес, корм", c2, 1200, 900, "/test"),
           ("Без связи: новые записи, телефон", c3, 375, 812, "/test"), ("Без связи: новые записи, ПК", c3, 1200, 900, "/test"),
           ("Без связи: дозы и схема", c4, 375, 812, "/test"), ("Без связи: новый курс и доза", c5, 375, 812, "/test"),
@@ -1286,7 +1336,8 @@ CHECKS = [("Автотесты страницы", c1, 1200, 900, "/test-mock.htm
           ("Лекарство — обычная задача, доза своим днём", c18, 375, 812, "/test"),
           ("Темы: выбор, память, без связи", c19, 375, 812, "/test"), ("Темы: всё читается — телефон", c20, 375, 812, "/test"),
           ("Темы: всё читается — ПК", c20, 1200, 900, "/test"),
-          ("Плавность — телефон", c21, 375, 812, "/test"), ("Плавность — ПК", c21, 1200, 900, "/test")]
+          ("Плавность — телефон", c21, 375, 812, "/test"), ("Плавность — ПК", c21, 1200, 900, "/test"),
+          ("Запись на прививку и приём — телефон", c22, 375, 812, "/test"), ("Запись на прививку и приём — ПК", c22, 1200, 900, "/test")]
 
 
 # ---------------- запуск ----------------

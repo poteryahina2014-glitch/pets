@@ -78,7 +78,7 @@ function rows(){
   return{n:vs.length,h:years(vs,x=>x.day,x=>{
     const n=x.next_on?daysBetween(today(),x.next_on):null;
     return `<div class="vrow" data-visit="${x.id}" role="button" tabindex="0"><span><span class="d">${hl(fmt(x.day))}</span>${x.clinic?`<span class="meta">${hl(x.clinic)}</span>`:""}${x.doctor?`<span class="meta">${hl(x.doctor)}</span>`:""}</span><span class="nm">${hl(x.reason||"приём")}</span>
-      <span class="vt">${x.done?`<span><i>Сделали</i>${hl(x.done)}</span>`:""}${x.vax_complex||x.vax_rabies?`<span><i>Прививка</i>${[x.vax_complex&&hl(x.vax_complex),x.vax_rabies&&"от бешенства: "+hl(x.vax_rabies)].filter(Boolean).join("; ")}</span>`:""}${x.prescribed?`<span><i>Назначили</i>${hl(x.prescribed)}</span>`:""}${x.next_on?`<span><i>Следующий</i>${hl(fmt(x.next_on))}${x.next_why?" — "+hl(x.next_why):""}${n>=0&&n<=14?" "+dueBadge(x.next_on,14):""}</span>`:""}${x.note?`<span class="meta">${hl(x.note)}</span>`:""}${c.ready()?`<span class="docs">${D.button([x.id])}</span>`:""}</span></div>`})};
+      <span class="vt">${x.done?`<span><i>Сделали</i>${hl(x.done)}</span>`:""}${x.vax_complex||x.vax_rabies?`<span><i>Прививка</i>${[x.vax_complex&&hl(x.vax_complex),x.vax_rabies&&"от бешенства: "+hl(x.vax_rabies)].filter(Boolean).join("; ")}</span>`:""}${x.prescribed?`<span><i>Назначили</i>${hl(x.prescribed)}</span>`:""}${x.next_on?`<span><i>Следующий</i>${hl(fmt(x.next_on))}${x.next_why?" — "+hl(x.next_why):""}${n>=0&&n<=14?" "+dueBadge(x.next_on,14):""}</span>`:""}${c.book(x)}${x.note?`<span class="meta">${hl(x.note)}</span>`:""}${c.ready()?`<span class="docs">${D.button([x.id])}</span>`:""}</span></div>`})};
 }
 const count=n=>q.trim()?"нашлось "+n:"";
 function vet(){

@@ -254,5 +254,39 @@ t('Сдвинула начало круга → задачи шагов на н�
   t('Сдвинули начало круга → все несделанные по расчёту', await due() === [2, 7, 14, 19].map(D).join(' '), await due());
 }
 
+// ---------- «Записаться» и запись на день (015) ----------
+{
+  await db.exec('reset role');
+  const sql = fs.readFileSync(new URL('../supabase/015_booking.sql', import.meta.url), 'utf8');
+  await db.exec(sql); await db.exec(sql);
+  await db.exec('set role authenticated');
+  const st = [['Глисты', 0], ['Записаться', 0, 7], ['Прививка', 10], ['Осмотр', 5]].map(([t, gap, pre]) => ({ t, gap, ...(pre == null ? {} : { pre }) }));
+  const sc = await scheme([['x', 0]], 12);
+  await q(`update p_schemes set steps = $2, prep_days = 0 where id = $1`, [sc, JSON.stringify(st)]);
+  const r = (await one(`insert into p_runs(pet_id, scheme_id, name, start_on) values ($1, $2, 'Курс', $3) returning id`, [pet, sc, D(1)])).id;
+  const view = async () => (await steps(r)).map(x => x.due + (x.done ? '✓' : '') + (x.tdue === x.due ? '' : ' задача ' + x.tdue)).join(' '), ids = (await steps(r)).map(x => x.task_id);
+  const want = (...l) => l.map(x => D(parseInt(x)) + (/✓/.test(x) ? '✓' : '')).join(' ');
+  t('«Записаться» — за 7 дней до прививки, срок прививки не сдвигает', await view() === want('1', '4', '11', '16'), await view());
+  await q(`update tasks set done_on = $2 where id = $1`, [ids[1], D(9)]);
+  t('Записалась позже → прививка на месте', await view() === want('1', '4✓', '11', '16'), await view());
+  await q(`update tasks set kind = 'event', due_date = $2, start_time = '10:30' where id = $1`, [ids[2], D(11)]);
+  await q(`update tasks set done_on = $2 where id = $1`, [ids[0], D(5)]);
+  t('Записана на день по расчёту, отметили предыдущий позже → запись на месте', await view() === want('1✓', '4✓', '11', '16'), await view());
+  await q(`update tasks set due_date = $2 where id = $1`, [ids[2], D(13)]);
+  await q(`update p_runs set start_on = $2 where id = $1`, [r, D(2)]);
+  t('Запись перенесли, начало круга сдвинули → запись на месте, следующий шаг от неё', (await steps(r))[2].due === D(13) && (await steps(r))[3].due === D(18), await view());
+  await q(`update tasks set kind = 'task', start_time = null, due_date = $2 where id = $1`, [ids[2], D(15)]);
+  await q(`update tasks set done_on = $2 where id = $1`, [ids[0], D(4)]);
+  t('Запись отменили → шаг снова по расчёту', (await steps(r))[2].due === D(14), await view());
+  await q(`update tasks set done_on = null where id = $1`, [ids[1]]);
+  await q(`update tasks set done_on = $2 where id = any($1)`, [[ids[2], ids[3]], D(14)]);
+  t('Прививку сделали, «Записаться» не отмечали → закрылось само, следующий круг есть', (await steps(r))[1].done === D(14) && (await one(`select count(*)::int n from p_runs where prev_run = $1`, [r])).n === 1, await view());
+  const v = await one(`insert into p_visits(pet_id, day, reason, clinic, next_on, next_why, prep_days) values ($1, $2, 'Кровь', 'К1', $3, 'повтор', 0) returning id, task_id`, [pet, D(0), D(20)]);
+  await q(`update tasks set kind = 'event', start_time = '09:30', notes = 'Где: К1' where id = $1`, [v.task_id]);
+  await q(`update p_visits set clinic = 'К2', next_on = $2 where id = $1`, [v.id, D(22)]);
+  const e = await one(`select kind, notes, start_time::text at, due_date::text due from tasks where id = $1`, [v.task_id]);
+  t('Приём поправили → запись цела, день новый', e.kind === 'event' && e.notes === 'Где: К1' && e.at === '09:30:00' && e.due === D(22), e);
+}
+
 console.log(`\nПроверок ${n}, ${bad ? 'ПЛОХО ' + bad : 'все прошли'}.`);
 process.exit(bad ? 1 : 0);
