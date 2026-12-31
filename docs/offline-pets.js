@@ -345,11 +345,16 @@ const OFF_PETS = (() => {
       }
       if (x.done_on || t.task_log.some(l => l._op === op.id)) return;
       if (op.due && x.due_date !== op.due && t.task_log.some(l => l.task_id === op.task && l.day === op.due && l.status === 'done')) return;
+      // перенос утром срок не двигает: считаем от дня, на котором задача стоит (stand_day, Задачи 046)
+      const L = t.task_log.filter(l => l.task_id === op.task), dn = Math.max(0, ...L.filter(l => l.status === 'done').map(l => l.id));
+      const late = L.filter(l => l.status === 'moved' && l.moved_to && l.day === x.due_date && l.id > dn);
+      t.task_log = t.task_log.filter(l => !(late.includes(l) && l.moved_to > op.day));
+      const stand = late.map(l => l.moved_to).filter(d => d <= op.day).sort().pop() || x.due_date || op.day;
       t.task_log.push({ id: logId, task_id: op.task, day: x.due_date || op.day, status: 'done', done_on: op.day, prev_due: nul(x.due_date), part: null, created_at: c.at, _op: op.id });
       if (x.kind === 'occasion' || x.wake_after) set({ due_date: null, plan_date: null });
       else if (!x.repeat_unit) set({ done_on: op.day });
       else {
-        const due = x.due_date || op.day, days = x.repeat_unit === 'week' && (x.repeat_weekdays || []).length;
+        const due = stand, days = x.repeat_unit === 'week' && (x.repeat_weekdays || []).length;
         set({ due_date: nextOf(x, x.repeat_from === 'done' ? (days && due > op.day ? due : op.day) : due) });
       }
     },

@@ -216,10 +216,12 @@ const logsOf=id=>S.logs.filter(l=>l.task_id===id);
 const lastLog=id=>logsOf(id).sort((a,b)=>b.id-a.id)[0];
 const lateCount=()=>petTasks().filter(t=>t.due_date<today()).length;
 
+// Утром в «Задачах» ответили «не сделано» — срок прежний, а задача стоит на moved_to (Задачи, 046_srok_na_meste.sql)
+const standDay=t=>{const l=logsOf(t.id),d=Math.max(0,...l.filter(x=>x.status==="done").map(x=>x.id));return l.filter(x=>x.status==="moved"&&x.moved_to&&x.day===t.due_date&&x.id>d).map(x=>x.moved_to).sort().pop()||t.due_date};
 async function complete(t,day){
   // просроченная доза лекарства, как и привычка, записывается своим днём, а не сегодняшним
   const own=t.kind==="habit"||owners().get(t.id)?.type==="med";
-  await save(wr(sb.rpc("complete_task",{p_task:t.id,p_done_on:day||(t.due_date<today()&&own?t.due_date:today())})),"Отмечено ✓");
+  await save(wr(sb.rpc("complete_task",{p_task:t.id,p_done_on:day||(t.due_date<today()&&own?standDay(t):today())})),"Отмечено ✓");
 }
 async function undo(t){await save(wr(sb.rpc("undo_last",{p_task:t.id})),"Отметка снята")}
 
